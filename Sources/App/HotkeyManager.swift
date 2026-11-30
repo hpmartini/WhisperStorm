@@ -9,12 +9,13 @@ extension KeyboardShortcuts.Name {
     static let pushToTalk = Self("pushToTalk")
 
     /// Before there were two shortcuts, one shortcut plus a mode picker
-    /// ("dictationMode") decided the behaviour. A push-to-talk user keeps
-    /// their key, now as the push-to-talk shortcut.
+    /// ("dictationMode" = toggle / pushToTalk) decided the behaviour. A
+    /// push-to-talk user keeps their key, now as the push-to-talk shortcut.
+    /// The key now holds the live / atEnd setting, so only legacy values go.
     @MainActor
     static func migrateLegacyDictationMode(defaults: UserDefaults = .standard) {
         let key = "dictationMode"
-        guard let mode = defaults.string(forKey: key) else { return }
+        guard let mode = defaults.string(forKey: key), LegacyDictationMode.isLegacy(mode) else { return }
         if mode == "pushToTalk" {
             KeyboardShortcuts.setShortcut(KeyboardShortcuts.getShortcut(for: .toggleDictation), for: .pushToTalk)
             KeyboardShortcuts.setShortcut(nil, for: .toggleDictation)

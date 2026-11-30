@@ -10,7 +10,7 @@
 set -uo pipefail
 label=$1 app=$2 target=$3 corpus=$4; shift 4
 here=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d); bin="$work/bin"; mkdir -p "$bin"
+work=$(cd "$(mktemp -d)" && pwd -P); bin="$work/bin"; mkdir -p "$bin"
 for t in play clip locked; do swiftc -O "$here/$t.swift" -o "$bin/$t" 2>/dev/null || { echo "# cannot build $t" >&2; exit 2; }; done
 LOOPBACK_NAME="Hue Sync Audio" LOOPBACK_UID="AudioDriverPluginDevice_UID"
 DOMAIN=de.martinilabs.WhisperStorm LOG="$HOME/Library/Logs/WhisperStorm.log"
