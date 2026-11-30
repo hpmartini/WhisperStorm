@@ -26,6 +26,7 @@ status=$(echo '{"cmd":"status"}' | nc -U -w 5 "$SOCK")
 RUNNING_APP=$(ps -axo command | awk '/\/Contents\/MacOS\/WhisperStorm$/ { sub("/Contents/MacOS/WhisperStorm$", ""); print; exit }')
 FRONT=$(front)
 OLD_MIC=$(defaults read $DOMAIN selectedMicrophoneUID 2>/dev/null)
+OLD_MODE=$(defaults read $DOMAIN dictationMode 2>/dev/null)
 "$bin/clip" save "$work/clipboard.plist" >/dev/null
 pgrep -x "$target" >/dev/null && target_was_running=1 || target_was_running=0
 
@@ -48,6 +49,8 @@ trap restore EXIT
 
 quit_ws
 defaults write $DOMAIN selectedMicrophoneUID "$LOOPBACK_UID"
+# The mode the build is measured in (live by default; DICTATION_MODE=atEnd for the classic path).
+defaults write $DOMAIN dictationMode "${DICTATION_MODE:-live}"
 open "$app"
 for i in $(seq 1 240); do grep -q "loaded in" <(tail -n 20 "$LOG") && break; sleep 0.5; done
 log "$label running: $(pgrep -lf 'MacOS/WhisperStorm' | awk '{print $2}')"
