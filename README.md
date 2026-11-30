@@ -13,8 +13,8 @@ WhisperStorm is a native menu-bar app. No cloud, no account, no telemetry: audio
 - **Global hotkey** — toggle (press, speak, press) or push-to-talk (hold, speak, release). Default ⌥ Space.
 - **100 % on-device** — [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift) on CoreML / Apple Silicon, or any OpenAI-compatible local server.
 - **German and English** — auto-detect or fixed.
-- **Live dictation** (macOS 26) — words appear in the focused text field while you speak; Whisper then corrects the last section. The clipboard always holds the full text.
-- **Pastes where you type** — or, in *When recording stops* mode, the result goes to the clipboard and into the focused text field at the end.
+- **Live preview** (macOS 26) — the words appear in the overlay while you speak.
+- **Pastes where you type** — when you stop, the finished transcript goes to the clipboard and into the focused text field, once.
 - **Live waveform overlay** — non-activating, never steals focus from your app.
 - **Microphone picker**, launch at login, Esc to cancel.
 
@@ -72,10 +72,9 @@ Models live in `~/Library/Application Support/WhisperStorm/models`. After a down
 
 - **Toggle** (default **⌥ Space**): press to record, press again to stop and transcribe.
 - **Push to talk** (unbound by default): hold while speaking, release to transcribe. With *Tap push-to-talk shortcut to toggle*, a short tap (< 0.3 s) starts recording and the next tap stops it.
-- **Live** (default on macOS 26; switch in the menu bar → *Dictation* or Settings → General → *Dictation*, applies from the next recording): confirmed words are typed into the window that was in front when you started; the overlay shows the words still being recognized. After you stop, one Whisper pass over the whole recording replaces the preview; the overlay shows a spinner with "Correcting…" until it is done, then "✓ Corrected" or "✓ No changes". If you type, click or switch windows during the recording, WhisperStorm stops typing and the full transcript is on the clipboard (notification). Clipboard history apps that honour `org.nspasteboard.TransientType` (Maccy, Paste; Raycast unverified) only get the final text.
-- **Esc** while recording cancels. The key press is swallowed, so the app in front never sees it (a running agent in a terminal keeps running). Live text already typed is removed again and the clipboard gets its previous content back. Outside a recording Esc is left alone.
-- In *When recording stops* mode the text stays on the clipboard after pasting. If nothing has keyboard focus you get a "Copied to clipboard" notification.
-- **Vocabulary** (menu bar → *Vocabulary…*, or `~/Library/Application Support/WhisperStorm/vocabulary.txt`): terms such as DATEV or ADDISON are given to Whisper as a prompt; a line `wrong → right` always replaces a word Whisper keeps getting wrong. Changes apply to the next dictation.
+- **Live preview** (default on macOS 26; switch in the menu bar → *Dictation* or Settings → General → *Dictation*): the overlay shows the words while you speak. Nothing is typed until you stop; then the finished transcript is pasted once and stays on the clipboard. If nothing has keyboard focus you get a "Copied to clipboard" notification.
+- **Esc** while recording cancels — nothing is inserted, the clipboard is untouched. The key press is swallowed, so the app in front never sees it (a running agent in a terminal keeps running). Outside a recording Esc is left alone.
+- **Vocabulary** (menu bar → *Vocabulary…*, or `~/Library/Application Support/WhisperStorm/vocabulary.txt`): terms such as DATEV or ADDISON help Whisper spell names and jargon; a line `wrong → right` always replaces a word Whisper keeps getting wrong. Changes apply to the next dictation.
 
 Both shortcuts, language, overlay look and launch at login are in Settings → **General**.
 

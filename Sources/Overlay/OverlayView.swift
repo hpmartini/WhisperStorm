@@ -114,14 +114,6 @@ struct OverlayView: View {
             Text("Preview — adjust in Settings")
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(CyberpunkPalette.cyan)
-        case .success where state.finishNotice != nil:
-            let notice = state.finishNotice
-            Text(notice?.text ?? "")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(notice?.isWarning == true ? CyberpunkPalette.errorOrange : CyberpunkPalette.cyan)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .padding(.horizontal, 12)
         case .success, .idle:
             Text("")
                 .font(.system(size: 11))

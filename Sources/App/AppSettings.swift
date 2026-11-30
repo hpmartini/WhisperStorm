@@ -41,17 +41,17 @@ enum TranscriptionProviderKind: String, CaseIterable, Identifiable {
 }
 
 enum DictationMode: String, CaseIterable, Identifiable {
-    /// Text appears in the field while speaking; Whisper corrects it.
+    /// Live preview of the words in the overlay while speaking.
     case live
-    /// Transcribe once when the recording stops, then paste.
+    /// No preview; only the waveform while recording.
     case atEnd
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .live: "Live (type while speaking)"
-        case .atEnd: "When recording stops"
+        case .live: "Live preview in overlay"
+        case .atEnd: "No preview"
         }
     }
 }

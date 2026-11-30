@@ -17,9 +17,9 @@ func withDeadline<T: Sendable>(seconds: TimeInterval, _ operation: @escaping @Se
     }
 }
 
-/// How long the live final Whisper pass may take before the live text is
-/// kept instead: 20 s, plus a tenth of the recording for long dictations
-/// (a pass normally takes a few percent of the audio's length).
+/// How long the final Whisper pass may take once the model is loaded before
+/// the dictation ends with an error: 20 s, plus a tenth of the recording for
+/// long dictations (a pass normally takes a few percent of the audio's length).
 func finalPassDeadline(recordingDuration: TimeInterval) -> TimeInterval {
     20 + recordingDuration / 10
 }

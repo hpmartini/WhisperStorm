@@ -1,5 +1,43 @@
 # TASK.md — Issue Log
 
+## 2026-11-30 — Live dictation: cut-off and garbled text in the field
+
+### Issue
+Since live dictation (#7, 24.11.) Hape had to fix nearly every dictation:
+start or end missing, text replaced while speaking, final text "mostly
+garbage".
+
+### Root cause (measured, see `scripts/dictation-bench/`)
+- **Final Whisper text is not it.** Corpus of 26 German dictations
+  (1–80 s, domain terms, speech at the first and last sample), real
+  large-v3 turbo model, final-text step of each build: baseline (classic,
+  no prompt) WER 6.9 %, #12 (whole pass + vocabulary prompt) 5.8 %, both
+  with 0 dictations losing words at start or end. Only #7–#9 (chunks joined)
+  were worse: 14.6 %, one dictation lost its last 32 words.
+- **Timeout fallback (#12) is not it**: 0 of 133 dictations since the
+  install missed the final-pass deadline.
+- **The way into the field is it.** In the same 133 dictations the live
+  preview was typed into other apps and corrected 219 times with Backspace;
+  29 typing locks (14 cursorMoved, 8 userInput, 7 focusChanged); in 22
+  dictations (17 %) the lock came after typing, so the field kept Apple's
+  preview (≈ 29 % WER) while the clipboard had the final text. Typing into
+  cannot be verified (no Accessibility text), so a dropped character makes
+  every later Backspace count wrong.
+- **Start of the recording**: live builds awaited the session set-up
+  (Whisper actor hop, an Accessibility query of the front app, up to
+  186 ms measured) before starting the capture, so the first words could
+  miss the recording.
+
+### Fix
+- The live preview shows Apple's words in the overlay only; nothing is
+  typed while recording, the clipboard is untouched.
+- Every recording ends like the classic mode: one Whisper pass over the
+  whole recording, pasted once with Cmd+V; field and clipboard identical.
+- The capture starts first; the preview attaches afterwards.
+- The final pass keeps a deadline once the model is loaded; if missed,
+  nothing is pasted and the error says the unchecked preview was copied.
+- Removed: LiveFieldTyper, FieldSync, ClipboardMirror, user-input watching.
+
 ## 2026-11-25 — Every dictation hangs in "transcribing" after installing PR #11
 
 ### Issue

@@ -1,0 +1,82 @@
+#!/bin/bash
+# Real-path measurement: a WhisperStorm app build records corpus dictations through its microphone path and
+# delivers them into a throwaway TextEdit document or Terminal window, exactly as for the user. The audio is
+# played into a loopback device selected as WhisperStorm's microphone for the run; push-to-talk (⌥Space) is held
+# from the first to the last sample. Prints results.tsv lines (id, "<label>-field" / "<label>-clipboard", s, text).
+#
+# Only in an agreed window: it quits the running WhisperStorm, changes its microphone setting for the run,
+# posts key events and takes focus. Everything is restored at the end (app, microphone, clipboard, front app).
+# usage: realpath.sh <label> <app path> <TextEdit|Terminal> <corpus dir> <id>...
+set -uo pipefail
+label=$1 app=$2 target=$3 corpus=$4; shift 4
+here=$(cd "$(dirname "$0")" && pwd)
+bin=${BENCH_BIN:-/tmp/ws-bench/bin}; mkdir -p "$bin"
+for t in play clip locked; do [[ -x $bin/$t ]] || swiftc -O "$here/$t.swift" -o "$bin/$t" 2>/dev/null; done
+LOOPBACK_NAME="Hue Sync Audio" LOOPBACK_UID="AudioDriverPluginDevice_UID"
+DOMAIN=de.martinilabs.WhisperStorm LOG="$HOME/Library/Logs/WhisperStorm.log"
+SOCK="$HOME/Library/Application Support/WhisperStorm/control.sock"
+work=$(mktemp -d)
+front() { osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null; }
+quit_ws() { osascript -e 'quit app "WhisperStorm"' >/dev/null 2>&1; for i in $(seq 1 30); do pgrep -x WhisperStorm >/dev/null || return 0; sleep 0.3; done; pkill -x WhisperStorm; sleep 1; }
+log() { echo "# $(date +%T) $*" >&2; }
+
+[[ "$("$bin/locked")" == "locked=0" ]] || { log "screen locked, not starting"; exit 3; }
+[[ "$(echo '{"cmd":"status"}' | nc -U -w 5 "$SOCK")" != *recording* ]] || { log "a recording is running, not starting"; exit 4; }
+FRONT=$(front)
+OLD_MIC=$(defaults read $DOMAIN selectedMicrophoneUID 2>/dev/null)
+"$bin/clip" save "$work/clipboard.plist" >/dev/null
+pgrep -x "$target" >/dev/null && target_was_running=1 || target_was_running=0
+
+restore() {
+    quit_ws
+    if [[ -n "$OLD_MIC" ]]; then defaults write $DOMAIN selectedMicrophoneUID "$OLD_MIC"; else defaults delete $DOMAIN selectedMicrophoneUID 2>/dev/null; fi
+    open /Applications/WhisperStorm.app
+    if [[ $target == TextEdit ]]; then
+        osascript -e "tell application \"TextEdit\" to close (every document whose path is \"$work/field.rtf\") saving no" >/dev/null 2>&1
+    elif [[ -n "${WID:-}" ]]; then
+        osascript -e "tell application \"Terminal\" to close window id $WID saving no" >/dev/null 2>&1
+    fi
+    [[ $target_was_running == 0 ]] && osascript -e "tell application \"$target\" to quit saving no" >/dev/null 2>&1
+    "$bin/clip" restore "$work/clipboard.plist" >/dev/null
+    osascript -e "tell application \"$FRONT\" to activate" >/dev/null 2>&1
+    log "restored: mic=$(defaults read $DOMAIN selectedMicrophoneUID 2>/dev/null) front=$(front)"
+}
+trap restore EXIT
+
+quit_ws
+defaults write $DOMAIN selectedMicrophoneUID "$LOOPBACK_UID"
+open "$app"
+for i in $(seq 1 240); do grep -q "loaded in" <(tail -n 20 "$LOG") && break; sleep 0.5; done
+log "$label running: $(pgrep -lf 'MacOS/WhisperStorm' | awk '{print $2}')"
+
+if [[ $target == TextEdit ]]; then
+    printf '{\\rtf1\\ansi }' > "$work/field.rtf"; open -a TextEdit "$work/field.rtf"
+    read_field() { osascript -e "tell application \"TextEdit\" to get text of (first document whose path is \"$work/field.rtf\")"; }
+    clear_field() { osascript -e "tell application \"TextEdit\" to set text of (first document whose path is \"$work/field.rtf\") to \"\""; }
+else
+    WID=$(osascript -e 'tell application "Terminal"' -e 'do script ""' -e 'return id of window 1' -e 'end tell')
+    sleep 1.5
+    contents() { osascript -e "tell application \"Terminal\" to get contents of selected tab of window id $WID" | sed -e 's/[[:space:]]*$//' | grep -v '^$'; }
+    clear_field() { osascript -e 'tell application "System Events" to keystroke "u" using control down'; sleep 0.3; PROMPT=$(contents | tail -1); }
+    # Text after the prompt on the last lines; Terminal wraps long lines, so join them without separators.
+    read_field() { contents | awk -v p="$PROMPT" 'index($0, p) == 1 { buf = substr($0, length(p) + 1); found = 1; next } found { buf = buf $0 } END { print buf }'; }
+fi
+for i in 1 2 3 4 5 6; do [[ "$(front)" == "$target" ]] && break; osascript -e "tell application \"$target\" to activate" >/dev/null 2>&1; sleep 0.5; done
+[[ "$(front)" == "$target" ]] || { log "$target not in front ($(front)), aborting"; exit 5; }
+
+for id in "$@"; do
+    [[ "$(front)" == "$target" ]] || { log "$target lost focus, stopping"; break; }
+    clear_field >/dev/null
+    printf '' | pbcopy
+    mark=$(wc -l < "$LOG")
+    started=$(date +%s)
+    "$bin/play" "$LOOPBACK_NAME" "$corpus/$id.wav" --ptt
+    for i in $(seq 1 120); do tail -n +$((mark + 1)) "$LOG" | grep -qE "INSERT |TRANSCRIPTION (FAILED|TIMED OUT)|INSERT live" && break; sleep 0.25; done
+    sleep 0.8
+    field=$(read_field | tr '\n' ' ')
+    clipboard=$(pbpaste | tr '\n' ' ')
+    seconds=$(( $(date +%s) - started ))
+    printf '%s\t%s-field\t%s\t%s\n' "$id" "$label" "$seconds" "$field"
+    printf '%s\t%s-clipboard\t%s\t%s\n' "$id" "$label" "$seconds" "$clipboard"
+    tail -n +$((mark + 1)) "$LOG" | grep -E "START|STOP|TRANSCRIBED|TIMED OUT|LIVE final|INSERT" | sed "s/^/# $id /" >&2
+done

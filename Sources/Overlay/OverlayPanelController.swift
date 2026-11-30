@@ -62,10 +62,9 @@ final class OverlayPanelController {
         case .recording, .transcribing:
             show()
         case .success:
-            // Keep the success flash visible briefly, then fade out; as long
-            // as the finish notice when there is one.
+            // Keep the success flash visible briefly, then fade out.
             show()
-            scheduleHide(after: state.finishNotice?.duration ?? 0.8)
+            scheduleHide(after: 0.8)
         case .error:
             show()
             scheduleHide(after: 3.5)

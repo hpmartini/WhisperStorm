@@ -36,13 +36,12 @@ final class DictationCoordinator: ObservableObject {
     private let onboardingController = OnboardingWindowController()
     private let vocabularyController = VocabularyWindowController()
 
-    private lazy var keyTap = RecordingKeyTap(
-        onEscape: { [weak self] in MainActor.assumeIsolated { self?.cancelDictation() } },
-        onUserInput: { [liveSlot] event in liveSlot.userInput(event) }
-    )
-    /// Off-main entry points (capture queue, key tap thread) of the live session.
-    private let liveSlot = LiveSessionSlot()
-    private var liveSession: LiveDictationSession?
+    private lazy var keyTap = EscapeKeyTap { [weak self] in
+        MainActor.assumeIsolated { self?.cancelDictation() }
+    }
+    /// Feeds the capture queue's samples to the running live preview.
+    private let previewSlot = LivePreviewSlot()
+    private var preview: LivePreview?
     /// SpeechTranscriber locale with its model installed; nil until prepared or unsupported.
     private var liveLocale: Locale?
     private var liveLocalePreparation: Task<Void, Never>?
@@ -74,8 +73,8 @@ final class DictationCoordinator: ObservableObject {
         captureEngine.onConfigurationChange = { [weak self] in
             self?.handleAudioConfigurationChange()
         }
-        captureEngine.onSamples = { [liveSlot] samples, offset in
-            liveSlot.feed(samples, at: offset)
+        captureEngine.onSamples = { [previewSlot] samples, offset in
+            previewSlot.feed(samples, at: offset)
         }
         deviceManager.onDevicesChanged = { [weak self] in
             self?.handleDeviceListChange()
@@ -249,20 +248,14 @@ final class DictationCoordinator: ObservableObject {
             activeDeviceLabel = device?.name
                 ?? deviceManager.defaultInputDevice?.name
                 ?? "the system default input"
-            // Before capture starts: the target is the app in front at the
-            // hotkey, and the first audio must reach the session.
-            let live = await makeLiveSession()
+            // Capture first: nothing may delay the first sample after the hotkey.
             let startedAt = Date()
             defer { lastStartDuration = Date().timeIntervalSince(startedAt) }
-            do {
-                try await captureEngine.start(deviceID: device?.id)
-            } catch {
-                if let live { abandonLiveSession(live) }
-                throw error
-            }
+            try await captureEngine.start(deviceID: device?.id)
             idleResetTask?.cancel()
             state.phase = .recording
-            startKeyTap(watchInput: live != nil)
+            startKeyTap()
+            startPreview()
             Log.app.info("Recording started")
             FileLog.write(
                 "  -> recording from \(activeDeviceLabel) "
@@ -300,7 +293,7 @@ final class DictationCoordinator: ObservableObject {
             FileLog.write("STOP ignored, phase=\(state.phase)")
             return
         }
-        keyTap.stopEscape()
+        keyTap.disarm()
         let samples = captureEngine.stop()
         let duration = Double(samples.count) / AudioCaptureEngine.targetSampleRate
         Log.app.info("Recording stopped: \(samples.count) samples (\(duration, format: .fixed(precision: 2)) s)")
@@ -313,7 +306,7 @@ final class DictationCoordinator: ObservableObject {
         )
         guard duration >= 0.35 else {
             FileLog.write("  -> discarded: shorter than 0.35 s")
-            discardLiveSession()
+            stopPreview()
             // If the device took seconds to start, the key was held long
             // enough — the stall ate the recording. Don't discard silently.
             if lastStartDuration >= Self.slowStartThreshold {
@@ -331,18 +324,12 @@ final class DictationCoordinator: ObservableObject {
         // "No speech was recognized" — name the device that produced it instead.
         guard peak >= Self.silenceThreshold else {
             FileLog.write("  -> silent recording, not transcribing")
-            discardLiveSession()
+            stopPreview()
             reportError("No audio from \(activeDeviceLabel). Check the microphone and its input level.")
             return
         }
 
-        if let live = liveSession {
-            state.phase = .transcribing
-            state.statusDetail = "Correcting…"
-            transcriptionTask = Task { await finishLiveSession(live, samples: samples) }
-            return
-        }
-
+        let previewText = stopPreview()
         let vocabulary = Vocabulary.load()
         let request = TranscriptionRequest(
             samples: samples,
@@ -350,35 +337,21 @@ final class DictationCoordinator: ObservableObject {
             prompt: vocabulary.prompt
         )
         state.phase = .transcribing
-        transcriptionTask = Task { await runTranscription(request, vocabulary: vocabulary) }
+        transcriptionTask = Task { await runTranscription(request, vocabulary: vocabulary, previewText: previewText) }
     }
 
-    /// Esc during recording: discard everything. Live text already typed is
-    /// removed while the field is still ours; the clipboard gets its
-    /// pre-recording content back.
+    /// Esc during recording: discard everything — no insert, no clipboard write.
     func cancelDictation() {
         guard state.phase == .recording else { return }
-        keyTap.stopEscape()
+        keyTap.disarm()
         captureEngine.cancel()
+        stopPreview()
+        state.phase = .idle
         FileLog.write("CANCEL recording discarded")
         Log.app.info("Recording cancelled")
-        guard let live = liveSession else {
-            keyTap.stop()
-            state.phase = .idle
-            return
-        }
-        // Busy until the typed text is gone, so no new recording types into it.
-        state.phase = .transcribing
-        state.statusDetail = "Cancelling…"
-        Task {
-            await live.cancel()
-            endLiveSession(live)
-            state.statusDetail = nil
-            state.phase = .idle
-        }
     }
 
-    private func runTranscription(_ request: TranscriptionRequest, vocabulary: Vocabulary) async {
+    private func runTranscription(_ request: TranscriptionRequest, vocabulary: Vocabulary, previewText: String) async {
         defer {
             state.statusDetail = nil
             if modelManager.preparingVariant == settings.whisperKitModel {
@@ -398,10 +371,17 @@ final class DictationCoordinator: ObservableObject {
             state.statusDetail = nil
 
             let started = Date()
-            let text = vocabulary.apply(to: try await provider.transcribe(request))
+            // Never "transcribing" for good: past the deadline the user gets an error, not a guess.
+            let deadline = finalPassDeadline(recordingDuration: request.duration)
+            guard let result = await withDeadline(seconds: deadline, { await Self.transcribe(request, provider: provider) }) else {
+                FileLog.write("TRANSCRIPTION TIMED OUT after \(Int(deadline)) s")
+                reportTimeout(previewText: previewText)
+                return
+            }
+            let text = vocabulary.apply(to: try result.get())
             Log.transcription.info("Transcribed \(request.duration, format: .fixed(precision: 1)) s of audio in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
 
-            FileLog.write("TRANSCRIBED chars=\(text.count)")
+            FileLog.write("TRANSCRIBED chars=\(text.count) seconds=\(String(format: "%.1f", Date().timeIntervalSince(started))) (live preview chars=\(previewText.count))")
             state.lastTranscript = text
             if deliveryMode == .hotkey {
                 let outcome = TextInserter.insert(text)
@@ -417,6 +397,27 @@ final class DictationCoordinator: ObservableObject {
             FileLog.write("TRANSCRIPTION FAILED: \(error.localizedDescription)")
             reportError(error.localizedDescription)
         }
+    }
+
+    /// Off the main actor: a stalled model must never hold it.
+    private nonisolated static func transcribe(
+        _ request: TranscriptionRequest, provider: any TranscriptionProvider
+    ) async -> Result<String, Error> {
+        do { return .success(try await provider.transcribe(request)) } catch { return .failure(error) }
+    }
+
+    /// The final pass missed its deadline. Nothing is pasted; the unchecked
+    /// live preview goes to the clipboard only, and the user is told so.
+    private func reportTimeout(previewText: String) {
+        guard !previewText.isEmpty, deliveryMode == .hotkey else {
+            reportError("Whisper did not finish in time (the model may still be loading). Try again in a moment.")
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(previewText, forType: .string)
+        FileLog.write("  -> live preview copied to the clipboard, nothing pasted")
+        reportError("Whisper timed out — unchecked live preview copied, nothing pasted.")
     }
 
     func currentProvider() async throws -> any TranscriptionProvider {
@@ -463,34 +464,18 @@ final class DictationCoordinator: ObservableObject {
         pasteboard.setString(state.lastTranscript, forType: .string)
     }
 
-    // MARK: - Key tap (Esc swallowed and user input watched only while recording)
+    // MARK: - Esc (swallowed only while recording)
 
-    private func startKeyTap(watchInput: Bool) {
-        let shortcuts = [KeyboardShortcuts.Name.toggleDictation, .pushToTalk].compactMap { name in
-            KeyboardShortcuts.getShortcut(for: name).map {
-                UserInputClassifier.Shortcut(keyCode: Int64($0.carbonKeyCode), flags: Self.eventFlags($0.modifiers))
-            }
-        }
-        guard !keyTap.start(watchInput: watchInput, dictationShortcuts: shortcuts) else { return }
-        // Without the tap Esc neither cancels nor gets swallowed, and live
-        // typing cannot notice the user typing; say so unless a microphone
-        // warning already occupies the status line.
+    private func startKeyTap() {
+        guard !keyTap.arm() else { return }
+        // Without the tap Esc neither cancels nor gets swallowed; say so
+        // unless a microphone warning already occupies the status line.
         if state.captureNotice == nil {
             state.captureNotice = "Esc cancel off — grant Accessibility"
         }
-        if watchInput { liveSession?.typer?.lock(.userInput) }
     }
 
-    private static func eventFlags(_ modifiers: NSEvent.ModifierFlags) -> CGEventFlags {
-        var flags: CGEventFlags = []
-        if modifiers.contains(.command) { flags.insert(.maskCommand) }
-        if modifiers.contains(.option) { flags.insert(.maskAlternate) }
-        if modifiers.contains(.control) { flags.insert(.maskControl) }
-        if modifiers.contains(.shift) { flags.insert(.maskShift) }
-        return flags
-    }
-
-    // MARK: - Live dictation
+    // MARK: - Live preview (overlay only)
 
     /// Keeps the SpeechTranscriber model for the dictation language installed,
     /// so a recording never waits for a download.
@@ -527,80 +512,33 @@ final class DictationCoordinator: ObservableObject {
             }
             liveLocale = locale
             liveLocalePreparation = nil
-            FileLog.write("LIVE recognizer locale: \(locale?.identifier ?? "unavailable, Whisper chunks only")")
+            FileLog.write("LIVE preview locale: \(locale?.identifier ?? "unavailable, no preview")")
         }
     }
 
-    /// Nil when this recording runs the classic way: live mode off, a socket
-    /// client records (it reads the transcript itself), or no Accessibility
-    /// (typing impossible).
-    private func makeLiveSession() async -> LiveDictationSession? {
-        guard #available(macOS 26, *), settings.dictationMode == .live, deliveryMode == .hotkey,
-              TextInserter.isAccessibilityTrusted
-        else { return nil }
-        let provider: any TranscriptionProvider
-        do {
-            provider = try await currentProvider()
-        } catch {
-            FileLog.write("LIVE off for this recording: \(error.localizedDescription)")
-            return nil
-        }
-        let session = LiveDictationSession(
-            provider: provider, languageCode: settings.language.languageCode, vocabulary: Vocabulary.load()
-        ) { [weak self] line in
+    /// Live mode, hotkey recordings only: Apple's live words in the overlay. Never awaited before the capture
+    /// starts, and never touches the target field or the clipboard.
+    private func startPreview() {
+        guard #available(macOS 26, *), settings.dictationMode == .live, deliveryMode == .hotkey else { return }
+        let preview = LivePreview { [weak self] line in
             self?.state.liveLine = line
         }
         if liveLocale == nil { prepareLiveLocale() }
-        session.startRecognizer(locale: liveLocale)
-        session.typer?.onLock = { [weak self] _ in
-            guard let self, state.phase == .recording, state.captureNotice == nil else { return }
-            state.captureNotice = "Typing stopped — full text goes to the clipboard"
-        }
-        liveSession = session
-        liveSlot.set(session)
-        return session
+        preview.start(locale: liveLocale)
+        self.preview = preview
+        previewSlot.set(preview.feeder)
     }
 
-    private func finishLiveSession(_ live: LiveDictationSession, samples: [Float]) async {
-        // A model still loading (first load after install or launch can take minutes) must
-        // show as such, and must never keep the app "transcribing" for good.
-        if settings.providerKind == .whisperKit, await !whisperProvider.isReady {
-            state.statusDetail = "Loading model…"
-            FileLog.write("LIVE final pass waits for the Whisper model to load")
-        }
-        let duration = Double(samples.count) / AudioCaptureEngine.targetSampleRate
-        let outcome = await live.finish(samples: samples, passDeadline: finalPassDeadline(recordingDuration: duration))
-        endLiveSession(live)
-        state.statusDetail = nil
-        guard !outcome.text.isEmpty else {
-            reportError(outcome.finalPassFailed
-                ? "Whisper did not finish in time (the model may still be loading). Try again in a moment."
-                : TranscriptionError.emptyResult.localizedDescription)
-            return
-        }
-        state.lastTranscript = outcome.text
-        let delivery = FieldSync.finalDelivery(lock: outcome.fieldLock, typedAnything: outcome.typedAnything)
-        FileLog.write(
-            "INSERT live chars=\(outcome.text.count) field=\(outcome.fieldLock.map { "locked(\($0))" } ?? "in sync") "
-            + "typed=\(outcome.typedAnything) delivery=\(delivery) clipboard=final"
-        )
-        switch delivery {
-        case .inField:
-            break
-        case .paste:
-            // The field is untouched: deliver like the classic mode.
-            notifyIfNotInserted(TextInserter.insert(outcome.text))
-        case .clipboardOnly:
-            if let lock = outcome.fieldLock {
-                NotificationManager.shared.post(title: "Full transcript in clipboard", body: Self.lockExplanation(lock))
-            }
-        }
-        let notice = FinishNotice.after(
-            finalPassFailed: outcome.finalPassFailed, changedPreview: outcome.changedPreview, delivery: delivery
-        )
-        state.finishNotice = notice
-        state.phase = .success
-        scheduleReturnToIdle(after: notice?.duration ?? 0.8)
+    /// Ends the preview; returns what it showed last.
+    @discardableResult
+    private func stopPreview() -> String {
+        guard let preview else { return "" }
+        let line = preview.lastLine
+        previewSlot.set(nil)
+        preview.stop()
+        self.preview = nil
+        state.liveLine = ""
+        return line
     }
 
     private func notifyIfNotInserted(_ outcome: TextInserter.Outcome) {
@@ -618,46 +556,6 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    private static func lockExplanation(_ lock: FieldSync.Lock) -> String {
-        switch lock {
-        case .userInput:
-            "You typed or clicked during dictation, so WhisperStorm stopped typing. Paste the corrected text with Cmd+V."
-        case .focusChanged:
-            "The window changed during dictation, so the rest was not typed. Paste the transcript with Cmd+V."
-        case .secureInput:
-            "Secure Keyboard Entry is active in the focused app, so nothing could be typed. Paste the transcript with Cmd+V."
-        case .cursorMoved:
-            "The text field changed under the cursor, so the correction was not typed. Paste the corrected text with Cmd+V."
-        case .correctionTooLarge:
-            "A correction reached too far back to retype safely. Paste the corrected text with Cmd+V."
-        case .typingFailed:
-            "Typing into the field failed. Paste the transcript with Cmd+V."
-        }
-    }
-
-    /// Too short or silent: nothing worth keeping.
-    private func discardLiveSession() {
-        guard let live = liveSession else { return }
-        Task {
-            await live.cancel()
-            endLiveSession(live)
-        }
-    }
-
-    /// The capture broke off: keep what was typed, finalize the clipboard.
-    private func abandonLiveSession(_ live: LiveDictationSession) {
-        live.abandon()
-        endLiveSession(live)
-    }
-
-    private func endLiveSession(_ live: LiveDictationSession) {
-        guard liveSession === live else { return }
-        liveSession = nil
-        liveSlot.clear()
-        keyTap.stopWatchingInput()
-        state.liveLine = ""
-    }
-
     // MARK: - Microphone handling
 
     /// Resolves the persisted microphone selection to a live device, falling
@@ -671,7 +569,6 @@ final class DictationCoordinator: ObservableObject {
     /// exactly like a broken app.
     private func resolveCaptureDevice() -> AudioInputDevice? {
         state.captureNotice = nil
-        state.finishNotice = nil
         guard let uid = settings.selectedMicrophoneUID else { return nil }
         if let device = deviceManager.device(withUID: uid) {
             return device
@@ -709,8 +606,8 @@ final class DictationCoordinator: ObservableObject {
             try captureEngine.switchDevice(to: nil)
         } catch {
             captureEngine.cancel()
-            keyTap.stop()
-            if let live = liveSession { abandonLiveSession(live) }
+            keyTap.disarm()
+            stopPreview()
             reportError("Recording stopped: \(error.localizedDescription)")
         }
     }
@@ -726,8 +623,8 @@ final class DictationCoordinator: ObservableObject {
             try captureEngine.switchDevice(to: deviceID)
         } catch {
             captureEngine.cancel()
-            keyTap.stop()
-            if let live = liveSession { abandonLiveSession(live) }
+            keyTap.disarm()
+            stopPreview()
             reportError("Recording stopped: \(error.localizedDescription)")
         }
     }
