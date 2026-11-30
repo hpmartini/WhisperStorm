@@ -68,7 +68,7 @@ Every hotkey recording ends the same way: one Whisper pass over the whole record
 
 - Requires the Accessibility permission. The overlay must never steal focus from the target app.
 - Edge case: no focused text field or paste fails → the text is still on the clipboard and a "Copied to clipboard" notification is shown.
-- While the model loads the overlay shows "Loading model…". Once it is loaded the pass has a deadline (20 s + a tenth of the recording). If it is missed, nothing is pasted, the unchecked live preview (if any) is copied to the clipboard and the error "Whisper timed out — unchecked live preview copied, nothing pasted." is shown — never a silent fallback.
+- While the model loads the overlay shows "Loading model…" (at most 15 min). Once it is loaded the pass has a deadline of 60 s plus half the recording, which only ends a stalled pass. If either is missed, nothing is pasted, the unchecked live preview (if any) is copied to the clipboard and the error "Whisper timed out — unchecked live preview copied, nothing pasted." is shown — never a silent fallback.
 - File log per recording: `STOP …`, `TRANSCRIBED chars=… seconds=… (live preview chars=…)` or `TRANSCRIPTION TIMED OUT`, then `INSERT …`.
 
 #### 2a. Live preview
@@ -76,7 +76,7 @@ Every hotkey recording ends the same way: one Whisper pass over the whole record
 - Settings > General > *Dictation* or menu bar → *Dictation*: **Live preview in overlay** (default on macOS 26) or **No preview**. Socket clients (pickyNotes) never get a preview.
 - With the preview, Apple's on-device `SpeechTranscriber` recognizes while recording and its words appear in the overlay status line only. It never types into the target field and never touches the clipboard. Its words are not the result: the Whisper pass is.
 - Why: from 2026-11-24 to 11-30 the preview was typed into the field and corrected in place. In Electron apps and terminals that left cut-off and garbled text and a field that differed from the clipboard (see TASK.md, 2026-11-30).
-- The capture starts before anything else after the hotkey; the preview attaches afterwards and gets the audio recorded until then.
+- The capture starts before anything else after the hotkey; the preview attaches afterwards, so it may miss the first fraction of a second. The Whisper pass always gets the whole recording. Without a prepared recognizer (first recording after launch) there is no preview.
 
 #### 2c. Vocabulary
 

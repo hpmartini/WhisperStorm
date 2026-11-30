@@ -10,18 +10,20 @@
 set -uo pipefail
 label=$1 app=$2 target=$3 corpus=$4; shift 4
 here=$(cd "$(dirname "$0")" && pwd)
-bin=${BENCH_BIN:-/tmp/ws-bench/bin}; mkdir -p "$bin"
-for t in play clip locked; do [[ -x $bin/$t ]] || swiftc -O "$here/$t.swift" -o "$bin/$t" 2>/dev/null; done
+work=$(mktemp -d); bin="$work/bin"; mkdir -p "$bin"
+for t in play clip locked; do swiftc -O "$here/$t.swift" -o "$bin/$t" 2>/dev/null || { echo "# cannot build $t" >&2; exit 2; }; done
 LOOPBACK_NAME="Hue Sync Audio" LOOPBACK_UID="AudioDriverPluginDevice_UID"
 DOMAIN=de.martinilabs.WhisperStorm LOG="$HOME/Library/Logs/WhisperStorm.log"
 SOCK="$HOME/Library/Application Support/WhisperStorm/control.sock"
-work=$(mktemp -d)
 front() { osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null; }
+activate() { osascript -e 'on run argv' -e 'tell application (item 1 of argv) to activate' -e 'end run' "$1" >/dev/null 2>&1; }
 quit_ws() { osascript -e 'quit app "WhisperStorm"' >/dev/null 2>&1; for i in $(seq 1 30); do pgrep -x WhisperStorm >/dev/null || return 0; sleep 0.3; done; pkill -x WhisperStorm; sleep 1; }
 log() { echo "# $(date +%T) $*" >&2; }
 
 [[ "$("$bin/locked")" == "locked=0" ]] || { log "screen locked, not starting"; exit 3; }
-[[ "$(echo '{"cmd":"status"}' | nc -U -w 5 "$SOCK")" != *recording* ]] || { log "a recording is running, not starting"; exit 4; }
+status=$(echo '{"cmd":"status"}' | nc -U -w 5 "$SOCK")
+[[ -z "$status" || "$status" == *idle* || "$status" == *success* || "$status" == *error* ]] || { log "WhisperStorm busy ($status), not starting"; exit 4; }
+RUNNING_APP=$(ps -axo command | awk '/\/Contents\/MacOS\/WhisperStorm$/ { sub("/Contents/MacOS/WhisperStorm$", ""); print; exit }')
 FRONT=$(front)
 OLD_MIC=$(defaults read $DOMAIN selectedMicrophoneUID 2>/dev/null)
 "$bin/clip" save "$work/clipboard.plist" >/dev/null
@@ -30,7 +32,7 @@ pgrep -x "$target" >/dev/null && target_was_running=1 || target_was_running=0
 restore() {
     quit_ws
     if [[ -n "$OLD_MIC" ]]; then defaults write $DOMAIN selectedMicrophoneUID "$OLD_MIC"; else defaults delete $DOMAIN selectedMicrophoneUID 2>/dev/null; fi
-    open /Applications/WhisperStorm.app
+    [[ -n "$RUNNING_APP" ]] && open "$RUNNING_APP"
     if [[ $target == TextEdit ]]; then
         osascript -e "tell application \"TextEdit\" to close (every document whose path is \"$work/field.rtf\") saving no" >/dev/null 2>&1
     elif [[ -n "${WID:-}" ]]; then
@@ -38,7 +40,7 @@ restore() {
     fi
     [[ $target_was_running == 0 ]] && osascript -e "tell application \"$target\" to quit saving no" >/dev/null 2>&1
     "$bin/clip" restore "$work/clipboard.plist" >/dev/null
-    osascript -e "tell application \"$FRONT\" to activate" >/dev/null 2>&1
+    activate "$FRONT"
     log "restored: mic=$(defaults read $DOMAIN selectedMicrophoneUID 2>/dev/null) front=$(front)"
 }
 trap restore EXIT
@@ -61,16 +63,17 @@ else
     # Text after the prompt on the last lines; Terminal wraps long lines, so join them without separators.
     read_field() { contents | awk -v p="$PROMPT" 'index($0, p) == 1 { buf = substr($0, length(p) + 1); found = 1; next } found { buf = buf $0 } END { print buf }'; }
 fi
-for i in 1 2 3 4 5 6; do [[ "$(front)" == "$target" ]] && break; osascript -e "tell application \"$target\" to activate" >/dev/null 2>&1; sleep 0.5; done
+for i in 1 2 3 4 5 6; do [[ "$(front)" == "$target" ]] && break; activate "$target"; sleep 0.5; done
 [[ "$(front)" == "$target" ]] || { log "$target not in front ($(front)), aborting"; exit 5; }
 
 for id in "$@"; do
+    [[ "$(front)" == "$target" ]] || { log "$target lost focus, stopping"; break; }
     [[ "$(front)" == "$target" ]] || { log "$target lost focus, stopping"; break; }
     clear_field >/dev/null
     printf '' | pbcopy
     mark=$(wc -l < "$LOG")
     started=$(date +%s)
-    "$bin/play" "$LOOPBACK_NAME" "$corpus/$id.wav" --ptt
+    "$bin/play" "$LOOPBACK_NAME" "$corpus/$id.wav" --ptt "$target"
     for i in $(seq 1 120); do tail -n +$((mark + 1)) "$LOG" | grep -qE "INSERT |TRANSCRIPTION (FAILED|TIMED OUT)|INSERT live" && break; sleep 0.25; done
     sleep 0.8
     field=$(read_field | tr '\n' ' ')

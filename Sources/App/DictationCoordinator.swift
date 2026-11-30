@@ -367,7 +367,14 @@ final class DictationCoordinator: ObservableObject {
                 state.statusDetail = "Loading model…"
                 modelManager.preparingVariant = settings.whisperKitModel
             }
-            try await provider.prepare()
+            // A first CoreML specialization takes minutes; past this the app must still come back.
+            let loaded = await withDeadline(seconds: Self.modelLoadDeadline) { await Self.prepare(provider) }
+            guard let loaded else {
+                FileLog.write("MODEL LOAD TIMED OUT after \(Int(Self.modelLoadDeadline)) s")
+                reportTimeout(previewText: previewText)
+                return
+            }
+            try loaded.get()
             state.statusDetail = nil
 
             let started = Date()
@@ -405,6 +412,13 @@ final class DictationCoordinator: ObservableObject {
     ) async -> Result<String, Error> {
         do { return .success(try await provider.transcribe(request)) } catch { return .failure(error) }
     }
+
+    private nonisolated static func prepare(_ provider: any TranscriptionProvider) async -> Result<Void, Error> {
+        do { return .success(try await provider.prepare()) } catch { return .failure(error) }
+    }
+
+    /// A first load after a macOS or model update re-specializes the model for the ANE (minutes).
+    private static let modelLoadDeadline: TimeInterval = 15 * 60
 
     /// The final pass missed its deadline. Nothing is pasted; the unchecked
     /// live preview goes to the clipboard only, and the user is told so.
@@ -520,10 +534,14 @@ final class DictationCoordinator: ObservableObject {
     /// starts, and never touches the target field or the clipboard.
     private func startPreview() {
         guard #available(macOS 26, *), settings.dictationMode == .live, deliveryMode == .hotkey else { return }
+        // No recognizer yet (first recording after launch): no preview this time, nothing buffered for it.
+        guard let liveLocale else {
+            prepareLiveLocale()
+            return
+        }
         let preview = LivePreview { [weak self] line in
             self?.state.liveLine = line
         }
-        if liveLocale == nil { prepareLiveLocale() }
         preview.start(locale: liveLocale)
         self.preview = preview
         previewSlot.set(preview.feeder)

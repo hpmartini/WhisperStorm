@@ -15,14 +15,15 @@ garbage".
   with 0 dictations losing words at start or end. Only #7–#9 (chunks joined)
   were worse: 14.6 %, one dictation lost its last 32 words.
 - **Timeout fallback (#12) is not it**: 0 of 133 dictations since the
-  install missed the final-pass deadline.
+  install missed the final-pass deadline. Twice (24.11. 21:11, 26.11.
+  19:04) an empty Whisper pass silently left the live text instead.
 - **The way into the field is it.** In the same 133 dictations the live
   preview was typed into other apps and corrected 219 times with Backspace;
   29 typing locks (14 cursorMoved, 8 userInput, 7 focusChanged); in 22
   dictations (17 %) the lock came after typing, so the field kept Apple's
   preview (≈ 29 % WER) while the clipboard had the final text. Typing into
-  cannot be verified (no Accessibility text), so a dropped character makes
-  every later Backspace count wrong.
+  Electron apps and terminals cannot be verified (no Accessibility text),
+  so a dropped character makes every later Backspace count wrong.
 - **Start of the recording**: live builds awaited the session set-up
   (Whisper actor hop, an Accessibility query of the front app, up to
   186 ms measured) before starting the capture, so the first words could

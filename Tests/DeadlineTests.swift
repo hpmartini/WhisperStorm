@@ -24,9 +24,10 @@ final class DeadlineTests: XCTestCase {
         XCTAssertEqual(result, "on main")
     }
 
-    func testLiveFinalPassDeadlineGrowsWithTheRecording() {
-        XCTAssertEqual(finalPassDeadline(recordingDuration: 5), 20.5, accuracy: 0.01)
-        XCTAssertEqual(finalPassDeadline(recordingDuration: 300), 50, accuracy: 0.01)
+    func testFinalPassDeadlineLeavesRoomForSlowPasses() {
+        // A pass takes a few percent of the audio; the deadline only ends a stalled one.
+        XCTAssertEqual(finalPassDeadline(recordingDuration: 5), 62.5, accuracy: 0.01)
+        XCTAssertEqual(finalPassDeadline(recordingDuration: 90), 105, accuracy: 0.01)
     }
 }
 

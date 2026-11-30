@@ -18,10 +18,11 @@ func withDeadline<T: Sendable>(seconds: TimeInterval, _ operation: @escaping @Se
 }
 
 /// How long the final Whisper pass may take once the model is loaded before
-/// the dictation ends with an error: 20 s, plus a tenth of the recording for
-/// long dictations (a pass normally takes a few percent of the audio's length).
+/// the dictation ends with an error: 60 s plus half the recording. A pass
+/// normally takes a few percent of the audio's length, so this only ends a
+/// stalled pass, never a slow one on a busy machine.
 func finalPassDeadline(recordingDuration: TimeInterval) -> TimeInterval {
-    20 + recordingDuration / 10
+    60 + recordingDuration / 2
 }
 
 /// Resumes a continuation with the first value only.
