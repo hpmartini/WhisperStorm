@@ -6,7 +6,8 @@ import WhisperStormTranscription
 // WhisperKit model (large-v3 turbo, as installed) and prints one TSV line per dictation and mode.
 // usage: dictation-bench <corpus dir> <mode>...
 //   baseline   whole recording, no prompt                    (builds up to #6 incl. WhisperStorm-2026-11-24-1442, #10 live final)
-//   chunked    chunks cut at pauses, joined                  (#7–#9 live final)
+//   chunked    chunks cut at pauses, joined                  (#7–#9 live final; #7–#12 live preview typed into the field)
+//   chunkedPrompt  chunks with vocabulary prompt + rules     (#11, #12 live preview typed into the field)
 //   current    whole recording + vocabulary prompt + rules   (#11, #12: live final and classic)
 //   rules      whole recording, no prompt, vocabulary rules  (candidate)
 //   padded     like rules, 0.4 s silence before and after    (candidate)
@@ -39,7 +40,10 @@ struct Bench {
         let corpus = URL(fileURLWithPath: args[1])
         let modes = Array(args.dropFirst(2))
         let vocabulary = Vocabulary(text: Vocabulary.defaultText)
-        let provider = WhisperKitProvider(variant: "openai_whisper-large-v3-v20240930_turbo")
+        // BENCH_DIAG=1 prints the provider's per-run diagnostics (segments, confidences) to stderr.
+        let diag: (@Sendable (String) -> Void)? = ProcessInfo.processInfo.environment["BENCH_DIAG"] == nil
+            ? nil : { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
+        let provider = WhisperKitProvider(variant: "openai_whisper-large-v3-v20240930_turbo", diagnostics: diag)
         try await provider.prepare()
         let files = try FileManager.default.contentsOfDirectory(at: corpus, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "wav" }
@@ -71,13 +75,15 @@ struct Bench {
             return vocabulary.apply(to: await whole(samples, prompt: nil, provider: provider))
         case "padded":
             return vocabulary.apply(to: await whole(pad + samples + pad, prompt: nil, provider: provider))
-        case "chunked":
+        case "chunked", "chunkedPrompt":
+            let prompt = mode == "chunkedPrompt" ? vocabulary.prompt : nil
             var chunker = SpeechChunker()
             var chunks = chunker.append(samples)
             if let last = chunker.flush() { chunks.append(last) }
             var parts: [String] = []
             for chunk in chunks {
-                parts.append(await whole(chunk.samples, prompt: nil, provider: provider))
+                let text = await whole(chunk.samples, prompt: prompt, provider: provider)
+                parts.append(prompt == nil ? text : vocabulary.apply(to: text))
             }
             return parts.joined(separator: " ")
         default:
