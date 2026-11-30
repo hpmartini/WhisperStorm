@@ -51,8 +51,15 @@ quit_ws
 defaults write $DOMAIN selectedMicrophoneUID "$LOOPBACK_UID"
 # The mode the build is measured in (live by default; DICTATION_MODE=atEnd for the classic path).
 defaults write $DOMAIN dictationMode "${DICTATION_MODE:-live}"
+launch_mark=$(wc -l < "$LOG")
 open "$app"
-for i in $(seq 1 240); do grep -q "loaded in" <(tail -n 20 "$LOG") && break; sleep 0.5; done
+# Measure the build, not a model compile: no dictation before this instance logged its model as loaded.
+loaded=0
+for i in $(seq 1 240); do tail -n +$((launch_mark + 1)) "$LOG" | grep -q "loaded in" && { loaded=1; break; }; sleep 0.5; done
+if [[ $loaded == 0 ]] && ! tail -n +$((launch_mark + 1)) "$LOG" | grep -q "WHISPER model"; then
+    log "build does not log its model load (before #12): its warm-up got 120 s"; loaded=1
+fi
+[[ $loaded == 1 ]] || { log "model not loaded within 120 s, not dictating"; exit 6; }
 log "$label running: $(pgrep -lf 'MacOS/WhisperStorm' | awk '{print $2}')"
 
 if [[ $target == TextEdit ]]; then

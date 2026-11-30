@@ -26,5 +26,5 @@ let package = Package(
 EOF
 swift build -c release --package-path "$pkg" 2>&1 | grep -E "error:|Compiling|Build complete" | grep -v Compiling || true
 "$here/make-corpus.sh" "$work/corpus" > /dev/null
-"$pkg/.build/release/dictation-bench" "$work/corpus" "$@" 2>/dev/null | tee "$work/results.tsv" > /dev/null
+"$pkg/.build/release/dictation-bench" "$work/corpus" "$@" 2> "$work/bench.log" | tee "$work/results.tsv" > /dev/null
 python3 "$here/score.py" "$work/corpus" "$work/results.tsv"
