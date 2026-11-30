@@ -9,7 +9,7 @@ import WhisperStormTranscription
 //   chunked    chunks cut at pauses, joined                  (#7–#9 live final; #7–#12 live preview typed into the field)
 //   chunkedPrompt  chunks with vocabulary prompt + rules     (#11, #12 live preview typed into the field)
 //   current    whole recording + vocabulary prompt + rules   (#11, #12: live final and classic)
-//   rules      whole recording, no prompt, vocabulary rules  (candidate)
+//   rules      whole recording, no prompt, vocabulary rules  (#13: the fix)
 //   padded     like rules, 0.4 s silence before and after    (candidate)
 
 func loadSamples(_ url: URL) throws -> [Float] {
@@ -31,6 +31,19 @@ func loadSamples(_ url: URL) throws -> [Float] {
     return Array(UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength)))
 }
 
+@Sendable func logToStderr(_ line: String) {
+    FileHandle.standardError.write((line + "\n").data(using: .utf8)!)
+}
+
+/// The prompt builds #11 and #12 sent to Whisper ("Glossar: A, B, …", at most 400 characters).
+func legacyPrompt(_ vocabulary: Vocabulary) -> String? {
+    var listed: [String] = []
+    for term in vocabulary.terms where ("Glossar: " + (listed + [term]).joined(separator: ", ") + ".").count <= 400 {
+        listed.append(term)
+    }
+    return listed.isEmpty ? nil : "Glossar: " + listed.joined(separator: ", ") + "."
+}
+
 func oneLine(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
 @main
@@ -41,9 +54,8 @@ struct Bench {
         let modes = Array(args.dropFirst(2))
         let vocabulary = Vocabulary(text: Vocabulary.defaultText)
         // BENCH_DIAG=1 prints the provider's per-run diagnostics (segments, confidences) to stderr.
-        let diag: (@Sendable (String) -> Void)? = ProcessInfo.processInfo.environment["BENCH_DIAG"] == nil
-            ? nil : { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
-        let provider = WhisperKitProvider(variant: "openai_whisper-large-v3-v20240930_turbo", diagnostics: diag)
+        let diagnostics: (@Sendable (String) -> Void)? = ProcessInfo.processInfo.environment["BENCH_DIAG"] == nil ? nil : logToStderr
+        let provider = WhisperKitProvider(variant: "openai_whisper-large-v3-v20240930_turbo", diagnostics: diagnostics)
         try await provider.prepare()
         let files = try FileManager.default.contentsOfDirectory(at: corpus, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "wav" }
@@ -70,13 +82,13 @@ struct Bench {
         case "baseline":
             return await whole(samples, prompt: nil, provider: provider)
         case "current":
-            return vocabulary.apply(to: await whole(samples, prompt: vocabulary.prompt, provider: provider))
+            return vocabulary.apply(to: await whole(samples, prompt: legacyPrompt(vocabulary), provider: provider))
         case "rules":
             return vocabulary.apply(to: await whole(samples, prompt: nil, provider: provider))
         case "padded":
             return vocabulary.apply(to: await whole(pad + samples + pad, prompt: nil, provider: provider))
         case "chunked", "chunkedPrompt":
-            let prompt = mode == "chunkedPrompt" ? vocabulary.prompt : nil
+            let prompt = mode == "chunkedPrompt" ? legacyPrompt(vocabulary) : nil
             var chunker = SpeechChunker()
             var chunks = chunker.append(samples)
             if let last = chunker.flush() { chunks.append(last) }

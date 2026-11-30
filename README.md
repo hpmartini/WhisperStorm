@@ -74,7 +74,7 @@ Models live in `~/Library/Application Support/WhisperStorm/models`. After a down
 - **Push to talk** (unbound by default): hold while speaking, release to transcribe. With *Tap push-to-talk shortcut to toggle*, a short tap (< 0.3 s) starts recording and the next tap stops it.
 - **Live preview** (default on macOS 26; switch in the menu bar → *Dictation* or Settings → General → *Dictation*): the overlay shows the words while you speak. Nothing is typed until you stop; then the finished transcript is pasted once and stays on the clipboard. If nothing has keyboard focus you get a "Copied to clipboard" notification.
 - **Esc** while recording cancels — nothing is inserted, the clipboard is untouched. The key press is swallowed, so the app in front never sees it (a running agent in a terminal keeps running). Outside a recording Esc is left alone.
-- **Vocabulary** (menu bar → *Vocabulary…*, or `~/Library/Application Support/WhisperStorm/vocabulary.txt`): terms such as DATEV or ADDISON help Whisper spell names and jargon; a line `wrong → right` always replaces a word Whisper keeps getting wrong. Changes apply to the next dictation.
+- **Vocabulary** (menu bar → *Vocabulary…*, or `~/Library/Application Support/WhisperStorm/vocabulary.txt`): terms such as DATEV or ADDISON get their spelling after each dictation; a line `wrong → right` always replaces a word Whisper keeps getting wrong. Changes apply to the next dictation.
 
 Both shortcuts, language, overlay look and launch at login are in Settings → **General**.
 

@@ -17,14 +17,6 @@ final class VocabularyTests: XCTestCase {
         ])
     }
 
-    func testPromptListsTheTermsAndIsCapped() {
-        XCTAssertNil(Vocabulary(text: "# only a comment").prompt)
-        XCTAssertEqual(Vocabulary(text: "DATEV\nADDISON").prompt, "Glossar: DATEV, ADDISON.")
-        let long = Vocabulary(text: (1...300).map { "Begriff\($0)" }.joined(separator: "\n"))
-        XCTAssertLessThanOrEqual(long.prompt?.count ?? 0, Vocabulary.maxPromptCharacters)
-        XCTAssertTrue(long.prompt?.hasPrefix("Glossar: Begriff1, Begriff2") == true, "earlier lines win")
-    }
-
     func testRulesReplaceWholeWordsCaseInsensitively() {
         let vocabulary = Vocabulary(text: "Dann-Kriterien → Done-Kriterien\nDATIF → DATEV")
         XCTAssertEqual(vocabulary.apply(to: "Die dann-Kriterien stehen, Export aus DATIF."), "Die Done-Kriterien stehen, Export aus DATEV.")

@@ -82,7 +82,7 @@ Every hotkey recording ends the same way: one Whisper pass over the whole record
 
 - `~/Library/Application Support/WhisperStorm/vocabulary.txt`, edited in menu bar → *Vocabulary…* (list, + / −, import from a text file, open as text file) or any text editor. Read fresh for every transcription: no restart.
 - One entry per line: `Term`, or `wrong → right` (`->` works too); `#` comments. Default list: DATEV, ADDISON, Belegfreigabe, Mandant, Umsatzsteuervoranmeldung, Done-Kriterien (`Dann-Kriterien → Done-Kriterien`), Orkumo, MAGOS, TapeStorm, WhisperStorm, Codex, Claude.
-- Terms become Whisper's prompt ("Glossar: …", at most 400 characters, earlier lines first) for every Whisper call: dictation and socket file transcription. After each run, `wrong → right` rules replace whole words (any case), and acronym/CamelCase terms get their spelling ("Addison" → "ADDISON"); ordinary-word terms keep Whisper's case.
+- After each run, `wrong → right` rules replace whole words (any case), and acronym/CamelCase terms get their spelling ("Addison" → "ADDISON"); ordinary-word terms keep Whisper's case. The terms are not sent to Whisper as a prompt: measured 2026-11-30, the prompt came back as text in pauses ("Glossar: Thank you.") and cost a pause dictation its first word (`scripts/dictation-bench`).
 
 ### 3. Listening overlay
 

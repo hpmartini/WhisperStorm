@@ -333,8 +333,7 @@ final class DictationCoordinator: ObservableObject {
         let vocabulary = Vocabulary.load()
         let request = TranscriptionRequest(
             samples: samples,
-            languageCode: settings.language.languageCode,
-            prompt: vocabulary.prompt
+            languageCode: settings.language.languageCode
         )
         state.phase = .transcribing
         transcriptionTask = Task { await runTranscription(request, vocabulary: vocabulary, previewText: previewText) }

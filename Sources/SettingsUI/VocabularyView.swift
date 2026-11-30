@@ -51,7 +51,7 @@ struct VocabularyView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Terms help Whisper spell names and jargon (DATEV, ADDISON). Write `wrong → right` to always replace a word Whisper keeps getting wrong. Changes apply to the next dictation.")
+            Text("Terms get their spelling after each dictation (Addison → ADDISON). Write `wrong → right` to always replace a word Whisper keeps getting wrong. Changes apply to the next dictation.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

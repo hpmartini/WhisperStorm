@@ -53,7 +53,7 @@ def edge_loss(ops):
 def main():
     corpus, results = Path(sys.argv[1]), Path(sys.argv[2])
     detail = "--detail" in sys.argv
-    refs = {p.stem: p.read_text().split("\t", 1)[1].strip() for p in corpus.glob("*.txt")}
+    refs = {p.stem: (p.read_text().split("\t", 1) + [""])[1].strip() for p in corpus.glob("*.txt")}
     totals = defaultdict(lambda: {"err": 0, "ref": 0, "lost": 0, "lossy": [], "n": 0})
     for line in results.read_text().splitlines():
         if not line.strip() or line.startswith("#"):
