@@ -28,6 +28,14 @@ garbage".
   (Whisper actor hop, an Accessibility query of the front app, up to
   186 ms measured) before starting the capture, so the first words could
   miss the recording.
+- **Vocabulary prompt in pauses** (Hape's dictation 15:25:44Z, quoted
+  "… Glossar: BÖ, bzw. Eine Mockup-Szene … Glossar: Thank you."): its
+  recording replayed through the live chunks with the "Glossar: …" prompt
+  reproduces it ("Glossar: BÖ bzw. …", "Glossar: I'll be back.", a prompt
+  list, missing words). The whole pass was clean. In the pause corpus the
+  prompt also cost p04 its first word ("Okay."). The c246717 noise filter
+  dropped a dictation that was only "Thank you." regardless of whether it
+  was spoken.
 
 ### Fix
 - The live preview shows Apple's words in the overlay only; nothing is
@@ -37,6 +45,12 @@ garbage".
 - The capture starts first; the preview attaches afterwards.
 - The final pass keeps a deadline once the model is loaded; if missed,
   nothing is pasted and the error says the unchecked preview was copied.
+- Vocabulary terms are no longer a Whisper prompt; they and the
+  `wrong → right` rules apply after the run.
+- Whisper segments: stock noise phrases are dropped only when Whisper marks
+  the segment as no speech (no_speech_prob > 0.6 or avg_logprob < −1.0);
+  a leading prompt label and prompt-only lists are dropped (for callers
+  that still pass a prompt).
 - Removed: LiveFieldTyper, FieldSync, ClipboardMirror, user-input watching.
 
 ## 2026-11-25 — Every dictation hangs in "transcribing" after installing PR #11

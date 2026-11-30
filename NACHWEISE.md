@@ -1,18 +1,24 @@
 # Nachweise – Ziel-Vertrag „WhisperStorm – Diktatqualität wiederherstellen“ (2026-11-30)
 
 Vertrag: `briefings/2026-11-30-whisperstorm-diktatqualitaet.md` · Branch `fix/dictation-quality` · Handoff: `~/MAGOS/system/runs/handoff/whisperstorm-diktatqualitaet.md`
+Messwerkzeug: `scripts/dictation-bench/` (Korpus `corpus.txt` + Pausen `corpus-pauses.txt`, `run.sh`/`main.swift` Endtext-Schritt je Build mit echtem Modell large-v3 turbo, `realpath.sh` Echtlauf über die App, `score.py`).
 
 ## Nachweise
 
 | ID | Befehl oder Artefakt | Ergebnis |
 | --- | --- | --- |
-| AC-1 | `scripts/dictation-bench/run.sh /tmp/ws-bench baseline chunked current rules padded` (Korpus `scripts/dictation-bench/corpus.txt`, 26 Diktate, 22 davon 5–80 s); Ausgabe `scripts/dictation-bench/results/2026-11-30-component.md` | Endtext-Logik je Build mit echtem Modell: baseline 6.9 %, chunked (#7–#9) 14.6 % + 32 Wörter Endverlust, current (#12) 5.8 %. Echtlauf über die App-Builds (`realpath.sh`): offen, siehe unten |
-| AC-2 | `TASK.md` Abschnitt 2026-11-30, Handoff-Tabelle „AC-2 Hypothesen“ | je Hypothese Log-/Messbefund: Timeout-Rückfall widerlegt (0/133), Abschnittsgrenzen bestätigt für #7–#9, Prompt widerlegt (hilft), Feldstrecke bestätigt (22/133 Feld = Vorschau), Start-Puffer bestätigt (Code + AX-Latenz bis 186 ms) |
-| AC-3 | `realpath.sh` mit neuem Build | offen |
-| AC-4 | `scripts/dictation-bench/results/2026-11-30-component.md` | current/new Endtext 87/1497 = 5.8 % ≤ baseline 103/1497 = 6.9 % (Komponente); Echtlauf offen |
-| AC-5 | `realpath.sh` TextEdit + Terminal mit neuem Build | offen |
-| AC-6 | PR, Tests, Install | Tests: `xcodebuild test` 46/46, `swift test` 14/14 grün; PR/Merge/Install offen |
+| AC-1 | `scripts/dictation-bench/run.sh <dir> baseline chunked current rules padded`; `results/2026-11-30-component.md`, `results/2026-11-30-hape-real-1442-to-12.tsv` | Korpus 34 Diktate (26 + 8 mit Denkpausen; 30 davon 5–80 s), Referenztexte, Fachbegriffe. Endtext-Schritt je Build: baseline (1442) 6.9 %, #7–#9 (Abschnitte) 14.6 % + 32 Wörter Endverlust, #11/#12 mit Prompt: p04 verliert Anfangswort. Rot auf echter Audioaufnahme Hapes (15:25:44Z): #11/#12-Livepfad liefert „Glossar: BÖ bzw. …“, „Glossar: I'll be back“, fehlende Wörter. Teil offen: Echtlauf der App-Builds ins Feld (`realpath.sh`) braucht Hapes Zeitfenster |
+| AC-2 | `TASK.md` 2026-11-30, Handoff „AC-2 Hypothesen“ | belegt je Hypothese: Feldstrecke (22/133 Diktate Feld = Vorschau, 219 Rücktaste-Korrekturen, Sperre durch Logi Options+ PID 1595), Vokabel-Prompt in kurzen/stillen Fenstern (reproduziert auf Hapes Audio), Abschnittsgrenzen #7–#9, Start-Puffer (Aufnahme erst nach Session-Aufbau), Timeout-Rückfall widerlegt (0/133), 2 stille Livetext-Rückfälle (24./26.11.) |
+| AC-3 | `results/2026-11-30-final-speech-only.md` (neuer Endtext-Schritt = `rules`) | 0 von 34 Diktaten mit fehlenden Wörtern an Anfang oder Ende (Endtext-Schritt). Echtlauf über Mikrofon offen (Fenster) |
+| AC-4 | `results/2026-11-30-final-speech-only.md` vs. baseline | neu 116/1648 = 7.0 % = baseline 116/1648 = 7.0 % (≤ erfüllt, wortgleich); #12 mit Prompt 5.8 %, aber mit Anfangsverlust und Prompt-Lecks, daher verworfen |
+| AC-5 | Code: ein Whisper-Lauf, `TextInserter.insert` (Zwischenablage + einmal Cmd+V), kein Tippen während der Aufnahme, Zeitüberschreitung = sichtbarer Fehler | AC-5 offen: echter Lauf in TextEdit und Terminal braucht Hapes Zeitfenster (`realpath.sh` bereit) |
+| AC-6 | `xcodebuild test` 45/45 grün, `swift test` 19/19 grün; PR, Merge, Install | AC-6 offen: PR/Merge/Install erst nach Echtlauf (AC-5) |
 
-Review: `docs/reviews/2026-11-30-dictation-quality-review-1.md` (Codex-Reviewer, 0 blocker, 3 major = fehlende Nachweise, minors behoben in 195c5c1).
+Review: `docs/reviews/2026-11-30-dictation-quality-review-1.md` (Reviewer-Agent, Codex: 0 blocker, 3 major = fehlende Echtlauf-Nachweise, minors behoben in 195c5c1). Konfidenz-Gate für „Thank you“ gemessen und verworfen (WhisperKit meldet no_speech 0.00 / logprob ≈ −0.15 auch auf reinem Rauschen); stattdessen c246717-Regel (ganzes Ergebnis) beibehalten, Lücke dokumentiert.
 
 Delegation: Doku-Update an omp-task-Worker (MiniMax) | abgebrochen, weil Kontingent erschöpft (429), selbst erledigt; Review an Reviewer-Agent (Codex) erledigt.
+
+## Stand (Turn-Limit erreicht)
+- Erledigt: AC-2; AC-1/AC-3/AC-4 auf Ebene Endtext-Schritt mit echtem Modell und Hapes echter Aufnahme.
+- Offen: Echtlauf über die App (AC-1 Teil, AC-3 Teil, AC-5), danach PR/Codex-Review/Merge/Install (AC-6). Blockiert durch fehlendes Zeitfenster mit Hape; Skript `scripts/dictation-bench/realpath.sh` und `/tmp/ws-bench/window-run.sh` bereit.
+- Bekannte Lücke: ein Diktat, das nur aus gesprochenem „Thank you.“ besteht, wird verworfen (wie seit c246717); Ersatz: Energie-Gate je Segment.

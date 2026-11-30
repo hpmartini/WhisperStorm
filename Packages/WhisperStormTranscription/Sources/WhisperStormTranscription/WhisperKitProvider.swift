@@ -112,37 +112,29 @@ public actor WhisperKitProvider: TranscriptionProvider {
         if accepted.count != results.count {
             diagnostics?("  WHISPER \(label): dropped \(results.count - accepted.count) segment(s) of language \(results.map(\.language))")
         }
-        let segments = accepted.flatMap(\.segments).map {
-            WhisperSegment(text: $0.text, noSpeechProb: $0.noSpeechProb, avgLogprob: $0.avgLogprob)
-        }
-        // Confidence of every segment the filter judges (calibration); never the dictated text itself.
-        for segment in segments where segment.isUncertain || Self.isNoisePhrase(segment.text) {
-            diagnostics?(String(
-                format: "  WHISPER %@: segment no_speech=%.2f logprob=%.2f noisePhrase=%@ chars=%d",
-                label, segment.noSpeechProb, segment.avgLogprob, Self.isNoisePhrase(segment.text) ? "yes" : "no", segment.text.count
-            ))
-        }
-        let text = Self.cleanedText(segments: segments, prompt: request.prompt)
+        let text = Self.cleanedText(segments: accepted.flatMap { $0.segments.map(\.text) }, prompt: request.prompt)
         diagnostics?("  WHISPER \(label): segments=\(results.count) chars=\(text.count)")
         return text
     }
 
-    /// Joins Whisper's segments, dropping what it invents in pauses:
-    /// - Echoes of the prompt. With a prompt such as "Glossar: DATEV, ADDISON." a silent stretch comes back as
+    /// Joins Whisper's segments, dropping what it invents:
+    /// - Echoes of a prompt. With a prompt such as "Glossar: DATEV, ADDISON." a silent stretch comes back as
     ///   "Glossar: Thank you." or "Glossar: DATEV." (Hape's dictations, 2026-11-30). A segment loses a leading prompt
     ///   label ("Glossar:") and is dropped when only prompt words remain after a label or as a list of three or more
     ///   (a single dictated term such as "DATEV." stays).
-    /// - Whisper's stock phrases for noise ("Thank you.", "Thanks for watching"), but only where the model itself
-    ///   says the segment is probably not speech (`isUncertain`): a clearly spoken "Thank you." stays.
     /// - Segments without a letter or digit, or only sound annotations ("[Music]", "*clap*").
-    public static func cleanedText(segments: [WhisperSegment], prompt: String?) -> String {
+    /// - A whole result that is nothing but one of Whisper's stock noise phrases ("Thank you.", "you"), as since
+    ///   c246717. Not per segment: measured 2026-11-30, WhisperKit reports these with no_speech 0.00 and
+    ///   avg_logprob ≈ −0.15 on pure noise, so its confidence cannot tell them from speech. Known gap: a dictation
+    ///   that is only a spoken "Thank you." is dropped too; replace with a per-segment audio-energy gate.
+    public static func cleanedText(segments: [String], prompt: String?) -> String {
         let label = prompt.flatMap { prompt -> String? in
             guard let colon = prompt.firstIndex(of: ":") else { return nil }
             return String(prompt[...colon])
         }
         let promptWords = Set(words(prompt ?? ""))
-        let kept = segments.compactMap { segment -> String? in
-            var text = segment.text.replacingOccurrences(of: #"<\|[^|]*\|>"#, with: "", options: .regularExpression)
+        let kept = segments.compactMap { raw -> String? in
+            var text = raw.replacingOccurrences(of: #"<\|[^|]*\|>"#, with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             var hadLabel = false
             if let label, text.lowercased().hasPrefix(label.lowercased()) {
@@ -152,11 +144,10 @@ public actor WhisperKitProvider: TranscriptionProvider {
             let textWords = words(text)
             let onlyPromptWords = !promptWords.isEmpty && !textWords.isEmpty && textWords.allSatisfy(promptWords.contains)
             if onlyPromptWords, hadLabel || textWords.count >= 3 { return nil }
-            if isAnnotationOnly(text) { return nil }
-            if segment.isUncertain, isNoisePhrase(text) { return nil }
-            return text
+            return isAnnotationOnly(text) ? nil : text
         }
-        return kept.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = kept.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return isNoisePhrase(text) ? "" : text
     }
 
     private static func words(_ text: String) -> [String] {
@@ -175,25 +166,6 @@ public actor WhisperKitProvider: TranscriptionProvider {
         return ["you", "thank", "thankyou", "thanksforwatching", "thankyouforwatching", "vielendankfürszuschauen", "untertitelderamaraorg"]
             .contains(phrase)
     }
-}
-
-/// One Whisper segment with the model's own confidence.
-public struct WhisperSegment: Equatable, Sendable {
-    public let text: String
-    /// Probability that the window held no speech.
-    public let noSpeechProb: Float
-    /// Mean log probability of the segment's tokens.
-    public let avgLogprob: Float
-
-    public init(text: String, noSpeechProb: Float, avgLogprob: Float) {
-        self.text = text
-        self.noSpeechProb = noSpeechProb
-        self.avgLogprob = avgLogprob
-    }
-
-    /// Whisper's own thresholds (openai/whisper `no_speech_threshold` 0.6, `logprob_threshold` −1.0), either one
-    /// enough: only for deciding about stock noise phrases, never about real text.
-    public var isUncertain: Bool { noSpeechProb > 0.6 || avgLogprob < -1.0 }
 }
 
 extension WhisperKitProvider {
