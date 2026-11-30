@@ -47,10 +47,16 @@ garbage".
   nothing is pasted and the error says the unchecked preview was copied.
 - Vocabulary terms are no longer a Whisper prompt; they and the
   `wrong → right` rules apply after the run.
-- Whisper segments: stock noise phrases are dropped only when Whisper marks
-  the segment as no speech (no_speech_prob > 0.6 or avg_logprob < −1.0);
-  a leading prompt label and prompt-only lists are dropped (for callers
-  that still pass a prompt).
+- Whisper segments: a leading prompt label and prompt-only lists are
+  dropped (for callers that still pass a prompt). Stock noise phrases stay
+  handled as in c246717: only a whole result that is nothing but such a
+  phrase is dropped. A per-segment gate on Whisper's confidence was
+  measured and rejected: on pure room noise WhisperKit reports "Thank" /
+  "you" with no_speech 0.00 and avg_logprob ≈ −0.15. Known gap: a
+  dictation that is only a spoken "Thank you." is dropped too; the
+  replacement is a per-segment audio-energy gate.
+- Existing vocabulary files keep their old header and do not get the new
+  default rule `DATIF → DATEV`; add it by hand (menu bar → Vocabulary…).
 - Removed: LiveFieldTyper, FieldSync, ClipboardMirror, user-input watching.
 
 ## 2026-11-25 — Every dictation hangs in "transcribing" after installing PR #11
