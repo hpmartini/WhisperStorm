@@ -115,9 +115,12 @@ public actor WhisperKitProvider: TranscriptionProvider {
         let segments = accepted.flatMap(\.segments).map {
             WhisperSegment(text: $0.text, noSpeechProb: $0.noSpeechProb, avgLogprob: $0.avgLogprob)
         }
-        for segment in segments where segment.isUncertain {
-            diagnostics?(String(format: "  WHISPER %@: uncertain segment no_speech=%.2f logprob=%.2f chars=%d",
-                                label, segment.noSpeechProb, segment.avgLogprob, segment.text.count))
+        // Confidence of every segment the filter judges (calibration); never the dictated text itself.
+        for segment in segments where segment.isUncertain || Self.isNoisePhrase(segment.text) {
+            diagnostics?(String(
+                format: "  WHISPER %@: segment no_speech=%.2f logprob=%.2f noisePhrase=%@ chars=%d",
+                label, segment.noSpeechProb, segment.avgLogprob, Self.isNoisePhrase(segment.text) ? "yes" : "no", segment.text.count
+            ))
         }
         let text = Self.cleanedText(segments: segments, prompt: request.prompt)
         diagnostics?("  WHISPER \(label): segments=\(results.count) chars=\(text.count)")
