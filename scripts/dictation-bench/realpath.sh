@@ -32,6 +32,7 @@ pgrep -x "$target" >/dev/null && target_was_running=1 || target_was_running=0
 restore() {
     quit_ws
     if [[ -n "$OLD_MIC" ]]; then defaults write $DOMAIN selectedMicrophoneUID "$OLD_MIC"; else defaults delete $DOMAIN selectedMicrophoneUID 2>/dev/null; fi
+    if [[ -n "$OLD_MODE" ]]; then defaults write $DOMAIN dictationMode "$OLD_MODE"; else defaults delete $DOMAIN dictationMode 2>/dev/null; fi
     [[ -n "$RUNNING_APP" ]] && open "$RUNNING_APP"
     if [[ $target == TextEdit ]]; then
         osascript -e "tell application \"TextEdit\" to close (every document whose path is \"$work/field.rtf\") saving no" >/dev/null 2>&1
@@ -41,7 +42,7 @@ restore() {
     [[ $target_was_running == 0 ]] && osascript -e "tell application \"$target\" to quit saving no" >/dev/null 2>&1
     "$bin/clip" restore "$work/clipboard.plist" >/dev/null
     activate "$FRONT"
-    log "restored: mic=$(defaults read $DOMAIN selectedMicrophoneUID 2>/dev/null) front=$(front)"
+    log "restored: mic=$(defaults read $DOMAIN selectedMicrophoneUID 2>/dev/null) mode=$(defaults read $DOMAIN dictationMode 2>/dev/null || echo default) app=$RUNNING_APP front=$(front)"
 }
 trap restore EXIT
 
