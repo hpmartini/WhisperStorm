@@ -76,12 +76,12 @@ public actor WhisperKitProvider: TranscriptionProvider {
         return unchunked
     }
 
-    private func run(
+    private func decode(
         _ pipe: WhisperKit,
         request: TranscriptionRequest,
         chunking: ChunkingStrategy?,
         label: String
-    ) async throws -> String {
+    ) async throws -> [TranscriptionResult] {
         // A leading space makes the prompt tokenize like running text; special tokens never belong in a prompt.
         let promptTokens = request.prompt.flatMap { prompt in
             pipe.tokenizer.map { tokenizer in
@@ -105,7 +105,24 @@ public actor WhisperKitProvider: TranscriptionProvider {
             diagnostics?("  WHISPER \(label) threw: \(error.localizedDescription)")
             throw TranscriptionError.modelLoadFailed(error.localizedDescription)
         }
+        return results
+    }
 
+    /// One WhisperKit pass, unfiltered: the language and `text` of every window result. For scripts/dictation-bench,
+    /// which re-applies earlier builds' final-text steps on top; the app never calls it.
+    public func rawResults(_ request: TranscriptionRequest, vad: Bool) async throws -> [(language: String, text: String)] {
+        let pipe = try await loadPipelineIfNeeded()
+        return try await decode(pipe, request: request, chunking: vad ? .vad : nil, label: vad ? "raw-vad" : "raw-no-vad")
+            .map { ($0.language, $0.text) }
+    }
+
+    private func run(
+        _ pipe: WhisperKit,
+        request: TranscriptionRequest,
+        chunking: ChunkingStrategy?,
+        label: String
+    ) async throws -> String {
+        let results = try await decode(pipe, request: request, chunking: chunking, label: label)
         // Noise makes auto-detection pick languages nobody dictates in (Japanese "thanks for watching"),
         // so with auto language only German and English results count.
         let accepted = results.filter { request.languageCode != nil || ["de", "en"].contains($0.language) }

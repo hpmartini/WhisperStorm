@@ -5,7 +5,10 @@ import WhisperStormTranscription
 // Dictation benchmark: runs the final-text step of each WhisperStorm build on the corpus WAVs with the real
 // WhisperKit model (large-v3 turbo, as installed) and prints one TSV line per dictation and mode.
 // usage: dictation-bench <corpus dir> <mode>...
-//   baseline   whole recording, no prompt                    (builds up to #6 incl. WhisperStorm-2026-11-24-1442, #10 live final)
+//   baseline1442  final-text step of WhisperStorm-2026-11-24-1442, faithfully: the raw WhisperKit pass, then that build's
+//              language filter, join over result.text and isNoiseHallucination (WhisperKitProvider.swift at 290be4d,
+//              identical up to 86df79c, the last commit before the build). The faithful AC-4 baseline.
+//   baseline   whole recording, no prompt, through today's provider (new cleanedText), no vocabulary rules; NOT the 1442 step
 //   chunked    chunks cut at pauses, joined                  (#7–#9 live final; #7–#12 live preview typed into the field)
 //   chunkedPrompt  chunks with vocabulary prompt + rules     (#11, #12 live preview typed into the field)
 //   current    whole recording + vocabulary prompt + rules   (#11, #12: live final and classic)
@@ -44,6 +47,32 @@ func legacyPrompt(_ vocabulary: Vocabulary) -> String? {
     return listed.isEmpty ? nil : "Glossar: " + listed.joined(separator: ", ") + "."
 }
 
+/// WhisperKitProvider.isNoiseHallucination as of 290be4d (the 1442 build), verbatim.
+func isNoiseHallucination1442(_ text: String) -> Bool {
+    let stripped = text.replacingOccurrences(of: #"[\*\[\(][^\]\)\*]*[\*\]\)]"#, with: "", options: .regularExpression)
+    let letters = stripped.filter { $0.isLetter || $0.isNumber }
+    if letters.isEmpty { return true }
+    let phrase = letters.lowercased()
+    return ["you", "thankyou", "thanksforwatching", "thankyouforwatching", "vielendankfürszuschauen", "untertitelderamaraorg"].contains(phrase)
+}
+
+/// The final-text step of the 1442 build: VAD pass; if its text is empty, a retry without VAD; an empty result is an error (here "").
+/// Per pass: German/English windows only, joined over `result.text` with a space, trimmed, noise filter.
+func finalText1442(_ samples: [Float], provider: WhisperKitProvider) async -> String {
+    let request = TranscriptionRequest(samples: samples, languageCode: nil)
+    guard request.duration >= 0.35 else { return "" }
+    func pass(vad: Bool) async -> String {
+        guard let results = try? await provider.rawResults(request, vad: vad) else { return "" }
+        let text = results.filter { ["de", "en"].contains($0.language) }
+            .map(\.text)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return isNoiseHallucination1442(text) ? "" : text
+    }
+    let text = await pass(vad: true)
+    return text.isEmpty ? await pass(vad: false) : text
+}
+
 func oneLine(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
 @main
@@ -79,6 +108,8 @@ struct Bench {
     static func run(_ mode: String, samples: [Float], provider: WhisperKitProvider, vocabulary: Vocabulary) async -> String {
         let pad = [Float](repeating: 0, count: 6_400)
         switch mode {
+        case "baseline1442":
+            return await finalText1442(samples, provider: provider)
         case "baseline":
             return await whole(samples, prompt: nil, provider: provider)
         case "current":
