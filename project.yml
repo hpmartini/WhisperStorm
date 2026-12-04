@@ -33,6 +33,7 @@ targets:
           - Audio/AudioDeviceManager.swift
           - Audio/OutputDucker.swift
           - Support/Deadline.swift
+          - Support/TranscriptDelivery.swift
           - Support/FileLog.swift
           - Support/Log.swift
     dependencies:

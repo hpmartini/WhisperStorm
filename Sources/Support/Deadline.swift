@@ -3,12 +3,19 @@ import Foundation
 /// Runs `operation`, but stops waiting for it after `seconds`: nil then.
 /// Unlike a task group, this returns even when the operation ignores
 /// cancellation (an actor busy loading a model does); the operation keeps
-/// running and callers must ignore whatever it does afterwards.
-func withDeadline<T: Sendable>(seconds: TimeInterval, _ operation: @escaping @Sendable () async -> T) async -> T? {
+/// running; `onLate` receives its value if it finishes after the deadline (never when the deadline did not fire).
+func withDeadline<T: Sendable>(
+    seconds: TimeInterval,
+    onLate: (@Sendable (T) -> Void)? = nil,
+    _ operation: @escaping @Sendable () async -> T
+) async -> T? {
     let once = ResumeOnce<T?>()
     return await withCheckedContinuation { continuation in
         once.set(continuation)
-        let work = Task { once.resume(await operation()) }
+        let work = Task {
+            let value = await operation()
+            if !once.resume(value) { onLate?(value) }
+        }
         Task {
             try? await Task.sleep(for: .seconds(seconds))
             work.cancel()
@@ -41,9 +48,12 @@ private final class ResumeOnce<T>: @unchecked Sendable {
         if let value { continuation.resume(returning: value) }
     }
 
-    func resume(_ value: T) {
+    /// True when this call was the first and decided the result.
+    @discardableResult
+    func resume(_ value: T) -> Bool {
+        var first = true
         let continuation: CheckedContinuation<T, Never>? = lock.withLock {
-            guard !done else { return nil }
+            guard !done else { first = false; return nil }
             done = true
             if let continuation = self.continuation {
                 self.continuation = nil
@@ -53,5 +63,6 @@ private final class ResumeOnce<T>: @unchecked Sendable {
             return nil
         }
         continuation?.resume(returning: value)
+        return first
     }
 }

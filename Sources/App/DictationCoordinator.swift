@@ -16,7 +16,6 @@ final class DictationCoordinator: ObservableObject {
     /// the Unix-socket control server uses `.socket` so the caller (pickyNotes) can read the transcript over
     /// the wire instead of pasting it twice. Set by every recording that actually starts, so a socket recording
     /// that never got its stop (cancelled with Esc, client gone) cannot turn off pasting for later hotkey dictations.
-    enum DeliveryMode { case hotkey, socket }
     var deliveryMode: DeliveryMode = .hotkey
 
     let settings = AppSettings.shared
@@ -330,13 +329,14 @@ final class DictationCoordinator: ObservableObject {
         }
 
         let previewText = stopPreview()
+        let delivery = deliveryMode
         let vocabulary = Vocabulary.load()
         let request = TranscriptionRequest(
             samples: samples,
             languageCode: settings.language.languageCode
         )
         state.phase = .transcribing
-        transcriptionTask = Task { await runTranscription(request, vocabulary: vocabulary, previewText: previewText) }
+        transcriptionTask = Task { await runTranscription(request, vocabulary: vocabulary, previewText: previewText, delivery: delivery) }
     }
 
     /// Esc during recording: discard everything — no insert, no clipboard write.
@@ -350,7 +350,11 @@ final class DictationCoordinator: ObservableObject {
         Log.app.info("Recording cancelled")
     }
 
-    private func runTranscription(_ request: TranscriptionRequest, vocabulary: Vocabulary, previewText: String) async {
+    /// `delivery` is the mode this dictation was started with; the socket server resets `deliveryMode` when its client
+    /// gives up, which must not turn a late socket result into a paste.
+    private func runTranscription(
+        _ request: TranscriptionRequest, vocabulary: Vocabulary, previewText: String, delivery: DeliveryMode
+    ) async {
         defer {
             state.statusDetail = nil
             if modelManager.preparingVariant == settings.whisperKitModel {
@@ -370,7 +374,7 @@ final class DictationCoordinator: ObservableObject {
             let loaded = await withDeadline(seconds: Self.modelLoadDeadline) { await Self.prepare(provider) }
             guard let loaded else {
                 FileLog.write("MODEL LOAD TIMED OUT after \(Int(Self.modelLoadDeadline)) s")
-                reportTimeout(previewText: previewText)
+                reportTimeout(previewText: previewText, delivery: delivery)
                 return
             }
             try loaded.get()
@@ -379,9 +383,13 @@ final class DictationCoordinator: ObservableObject {
             let started = Date()
             // Never "transcribing" for good: past the deadline the user gets an error, not a guess.
             let deadline = finalPassDeadline(recordingDuration: request.duration)
-            guard let result = await withDeadline(seconds: deadline, { await Self.transcribe(request, provider: provider) }) else {
+            let lateResult: @Sendable (Result<String, Error>) -> Void = { [weak self] result in
+                let text = (try? result.get()).map { vocabulary.apply(to: $0) }
+                Task { @MainActor in self?.handleLateTranscript(text, delivery: delivery) }
+            }
+            guard let result = await withDeadline(seconds: deadline, onLate: lateResult, { await Self.transcribe(request, provider: provider) }) else {
                 FileLog.write("TRANSCRIPTION TIMED OUT after \(Int(deadline)) s")
-                reportTimeout(previewText: previewText)
+                reportTimeout(previewText: previewText, delivery: delivery)
                 return
             }
             let text = vocabulary.apply(to: try result.get())
@@ -389,7 +397,7 @@ final class DictationCoordinator: ObservableObject {
 
             FileLog.write("TRANSCRIBED chars=\(text.count) seconds=\(String(format: "%.1f", Date().timeIntervalSince(started))) (live preview chars=\(previewText.count))")
             state.lastTranscript = text
-            if deliveryMode == .hotkey {
+            if pastesFinalText(delivery: delivery) {
                 let outcome = TextInserter.insert(text)
                 state.phase = .success
                 notifyIfNotInserted(outcome)
@@ -421,8 +429,8 @@ final class DictationCoordinator: ObservableObject {
 
     /// The final pass missed its deadline. Nothing is pasted; the unchecked
     /// live preview goes to the clipboard only, and the user is told so.
-    private func reportTimeout(previewText: String) {
-        guard !previewText.isEmpty, deliveryMode == .hotkey else {
+    private func reportTimeout(previewText: String, delivery: DeliveryMode) {
+        guard !previewText.isEmpty, delivery == .hotkey else {
             reportError("Whisper did not finish in time (the model may still be loading). Try again in a moment.")
             return
         }
@@ -431,6 +439,29 @@ final class DictationCoordinator: ObservableObject {
         pasteboard.setString(previewText, forType: .string)
         FileLog.write("  -> live preview copied to the clipboard, nothing pasted")
         reportError("Whisper timed out — unchecked live preview copied, nothing pasted.")
+    }
+
+    /// The final pass finished after its deadline was reported. The text is not lost: it replaces `lastTranscript` and,
+    /// for a hotkey dictation, goes to the clipboard (no Cmd+V: the user is somewhere else by now).
+    private func handleLateTranscript(_ text: String?, delivery: DeliveryMode) {
+        let action = lateTranscriptAction(text: text, delivery: delivery)
+        switch action {
+        case .discard:
+            FileLog.write("LATE transcription result discarded (empty or failed)")
+        case .rememberOnly(let late):
+            state.lastTranscript = late
+            FileLog.write("LATE transcription result chars=\(late.count): socket client gone, kept as last transcript only")
+        case .copyToClipboard(let late):
+            state.lastTranscript = late
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(late, forType: .string)
+            FileLog.write("LATE transcription result chars=\(late.count): copied to the clipboard, nothing pasted")
+            NotificationManager.shared.post(
+                title: "Transcript copied to clipboard",
+                body: "Whisper finished after the timeout. The text is in your clipboard — paste it with Cmd+V."
+            )
+        }
     }
 
     func currentProvider() async throws -> any TranscriptionProvider {
