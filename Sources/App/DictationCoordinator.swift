@@ -17,6 +17,8 @@ final class DictationCoordinator: ObservableObject {
     /// the wire instead of pasting it twice. Set by every recording that actually starts, so a socket recording
     /// that never got its stop (cancelled with Esc, client gone) cannot turn off pasting for later hotkey dictations.
     var deliveryMode: DeliveryMode = .hotkey
+    /// Counts started dictations; a late transcript of an older one must not touch the newer one's clipboard.
+    private var dictationGeneration = 0
 
     let settings = AppSettings.shared
     let state = AppState()
@@ -234,6 +236,7 @@ final class DictationCoordinator: ObservableObject {
             return
         }
         isStarting = true
+        dictationGeneration += 1
         stopAfterStart = false
         deliveryMode = delivery
         defer { isStarting = false }
@@ -330,13 +333,14 @@ final class DictationCoordinator: ObservableObject {
 
         let previewText = stopPreview()
         let delivery = deliveryMode
+        let generation = dictationGeneration
         let vocabulary = Vocabulary.load()
         let request = TranscriptionRequest(
             samples: samples,
             languageCode: settings.language.languageCode
         )
         state.phase = .transcribing
-        transcriptionTask = Task { await runTranscription(request, vocabulary: vocabulary, previewText: previewText, delivery: delivery) }
+        transcriptionTask = Task { await runTranscription(request, vocabulary: vocabulary, previewText: previewText, delivery: delivery, generation: generation) }
     }
 
     /// Esc during recording: discard everything — no insert, no clipboard write.
@@ -353,7 +357,7 @@ final class DictationCoordinator: ObservableObject {
     /// `delivery` is the mode this dictation was started with; the socket server resets `deliveryMode` when its client
     /// gives up, which must not turn a late socket result into a paste.
     private func runTranscription(
-        _ request: TranscriptionRequest, vocabulary: Vocabulary, previewText: String, delivery: DeliveryMode
+        _ request: TranscriptionRequest, vocabulary: Vocabulary, previewText: String, delivery: DeliveryMode, generation: Int
     ) async {
         defer {
             state.statusDetail = nil
@@ -385,7 +389,7 @@ final class DictationCoordinator: ObservableObject {
             let deadline = finalPassDeadline(recordingDuration: request.duration)
             let lateResult: @Sendable (Result<String, Error>) -> Void = { [weak self] result in
                 let text = (try? result.get()).map { vocabulary.apply(to: $0) }
-                Task { @MainActor in self?.handleLateTranscript(text, delivery: delivery) }
+                Task { @MainActor in self?.handleLateTranscript(text, delivery: delivery, generation: generation) }
             }
             guard let result = await withDeadline(seconds: deadline, onLate: lateResult, { await Self.transcribe(request, provider: provider) }) else {
                 FileLog.write("TRANSCRIPTION TIMED OUT after \(Int(deadline)) s")
@@ -443,11 +447,19 @@ final class DictationCoordinator: ObservableObject {
 
     /// The final pass finished after its deadline was reported. The text is not lost: it replaces `lastTranscript` and,
     /// for a hotkey dictation, goes to the clipboard (no Cmd+V: the user is somewhere else by now).
-    private func handleLateTranscript(_ text: String?, delivery: DeliveryMode) {
-        let action = lateTranscriptAction(text: text, delivery: delivery)
+    private func handleLateTranscript(_ text: String?, delivery: DeliveryMode, generation: Int) {
+        let action = lateTranscriptAction(
+            text: text, delivery: delivery, newerDictationStarted: generation != dictationGeneration
+        )
         switch action {
         case .discard:
             FileLog.write("LATE transcription result discarded (empty or failed)")
+        case .notifyOnly(let late):
+            FileLog.write("LATE transcription result chars=\(late.count): a newer dictation started, clipboard untouched")
+            NotificationManager.shared.post(
+                title: "Late transcript not copied",
+                body: "Whisper finished an earlier dictation after the timeout. A newer dictation is in progress, so your clipboard was left alone."
+            )
         case .rememberOnly(let late):
             state.lastTranscript = late
             FileLog.write("LATE transcription result chars=\(late.count): socket client gone, kept as last transcript only")

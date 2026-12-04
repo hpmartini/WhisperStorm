@@ -69,7 +69,8 @@ Every hotkey recording ends the same way: one Whisper pass over the whole record
 - Requires the Accessibility permission. The overlay must never steal focus from the target app.
 - Edge case: no focused text field or paste fails → the text is still on the clipboard and a "Copied to clipboard" notification is shown.
 - While the model loads the overlay shows "Loading model…" (at most 15 min). Once it is loaded the pass has a deadline of 60 s plus half the recording, which only ends a stalled pass. If either is missed, nothing is pasted, the unchecked live preview (if any) is copied to the clipboard and the error "Whisper timed out — unchecked live preview copied, nothing pasted." is shown — never a silent fallback.
-- File log per recording: `STOP …`, `TRANSCRIBED chars=… seconds=… (live preview chars=…)` or `TRANSCRIPTION TIMED OUT`, then `INSERT …`.
+- A Whisper result that arrives after its deadline is not lost: it replaces the clipboard (still no Cmd+V) and `lastTranscript`, and a notification says so — unless a newer dictation has started since, then the clipboard stays and only the notification appears. A socket dictation's late result is only kept as the last transcript.
+- File log per recording: `STOP …`, `TRANSCRIBED chars=… seconds=… (live preview chars=…)` or `TRANSCRIPTION TIMED OUT` (a result after that adds `LATE transcription result …`), then `INSERT …`.
 
 #### 2a. Live preview
 

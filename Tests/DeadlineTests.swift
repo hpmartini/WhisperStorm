@@ -84,17 +84,23 @@ final class VocabularyFileTests: XCTestCase {
 
 final class TranscriptDeliveryTests: XCTestCase {
     func testALateHotkeyResultGoesToTheClipboardNeverIntoTheForegroundApp() {
-        XCTAssertEqual(lateTranscriptAction(text: "Hallo Welt", delivery: .hotkey), .copyToClipboard("Hallo Welt"))
+        XCTAssertEqual(lateTranscriptAction(text: "Hallo Welt", delivery: .hotkey, newerDictationStarted: false), .copyToClipboard("Hallo Welt"))
     }
 
     // The socket client has given up by then; it must not get a Cmd+V into whatever app is in front, nor a clipboard write.
     func testALateSocketResultIsOnlyRemembered() {
-        XCTAssertEqual(lateTranscriptAction(text: "Hallo Welt", delivery: .socket), .rememberOnly("Hallo Welt"))
+        XCTAssertEqual(lateTranscriptAction(text: "Hallo Welt", delivery: .socket, newerDictationStarted: false), .rememberOnly("Hallo Welt"))
+    }
+
+    // Review 4 minor 1: the clipboard and lastTranscript of a newer dictation must survive a stale result.
+    func testALateResultNeverOverwritesANewerDictation() {
+        XCTAssertEqual(lateTranscriptAction(text: "alt", delivery: .hotkey, newerDictationStarted: true), .notifyOnly("alt"))
+        XCTAssertEqual(lateTranscriptAction(text: "alt", delivery: .socket, newerDictationStarted: true), .discard)
     }
 
     func testNothingLateIsDiscarded() {
-        XCTAssertEqual(lateTranscriptAction(text: nil, delivery: .hotkey), .discard)
-        XCTAssertEqual(lateTranscriptAction(text: "  \n", delivery: .hotkey), .discard)
+        XCTAssertEqual(lateTranscriptAction(text: nil, delivery: .hotkey, newerDictationStarted: false), .discard)
+        XCTAssertEqual(lateTranscriptAction(text: "  \n", delivery: .hotkey, newerDictationStarted: false), .discard)
     }
 
     func testOnlyHotkeyDictationsPasteTheFinalText() {
