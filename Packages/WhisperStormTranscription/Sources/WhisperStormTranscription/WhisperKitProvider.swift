@@ -118,10 +118,13 @@ public actor WhisperKitProvider: TranscriptionProvider {
     }
 
     /// Joins Whisper's segments, dropping what it invents:
-    /// - Echoes of a prompt. With a prompt such as "Glossar: DATEV, ADDISON." a silent stretch comes back as
-    ///   "Glossar: Thank you." or "Glossar: DATEV." (Hape's dictations, 2026-11-30). A segment loses a leading prompt
-    ///   label ("Glossar:") and is dropped when only prompt words remain after a label or as a list of three or more
-    ///   (a single dictated term such as "DATEV." stays).
+    /// - Echoes of a prompt. Bench-only: the app sets no prompt (`TranscriptionRequest.prompt` is nil), so this path runs
+    ///   only for scripts/dictation-bench modes that replay the #11/#12 vocabulary prompt. With a prompt such as
+    ///   "Glossar: DATEV, ADDISON." a silent stretch came back as "Glossar: Thank you." or "Glossar: DATEV." (Hape's
+    ///   dictations, 2026-11-30). A segment loses a leading prompt label ("Glossar:") and is dropped when only prompt
+    ///   words remain after a label or as a list of three or more (a single dictated term such as "DATEV." stays).
+    ///   "Glossar: Thank you." thus becomes "Thank you."; the stock-phrase rule below then catches it only when it is
+    ///   the whole result.
     /// - Segments without a letter or digit, or only sound annotations ("[Music]", "*clap*").
     /// - A whole result that is nothing but one of Whisper's stock noise phrases ("Thank you.", "you"), as since
     ///   c246717. Not per segment: measured 2026-11-30, WhisperKit reports these with no_speech 0.00 and
@@ -154,9 +157,10 @@ public actor WhisperKitProvider: TranscriptionProvider {
         text.lowercased().split { !($0.isLetter || $0.isNumber) }.map(String.init)
     }
 
-    /// Nothing but punctuation or sound annotations ("*clap*", "[Music]"): never dictated text.
+    /// Nothing but punctuation or sound annotations ("*clap*", "[Music]"): never dictated text. Round brackets do not
+    /// count: "(siehe Anhang)" is dictated.
     static func isAnnotationOnly(_ text: String) -> Bool {
-        let stripped = text.replacingOccurrences(of: #"[\*\[\(][^\]\)\*]*[\*\]\)]"#, with: "", options: .regularExpression)
+        let stripped = text.replacingOccurrences(of: #"\[[^\]]*\]|\*[^*]*\*"#, with: "", options: .regularExpression)
         return !stripped.contains { $0.isLetter || $0.isNumber }
     }
 

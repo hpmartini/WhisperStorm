@@ -36,6 +36,17 @@ final class CleanedTextTests: XCTestCase {
         XCTAssertEqual(clean(["Thank you."]), "")
     }
 
+    // Review 3 minor 4: a dictated parenthetical is speech, only [..] and *..* are sound annotations.
+    func testDictatedRoundBracketTextStays() {
+        XCTAssertEqual(clean(["Das steht im Vertrag.", "(siehe Anhang)"]), "Das steht im Vertrag. (siehe Anhang)")
+        XCTAssertEqual(clean(["(siehe Anhang)"]), "(siehe Anhang)")
+    }
+
+    func testSquareBracketAndStarAnnotationsAreStillDropped() {
+        XCTAssertEqual(clean(["[Music]", "Hallo.", "*clap*"]), "Hallo.")
+        XCTAssertEqual(clean(["(Applaus)"]), "(Applaus)")
+    }
+
     func testNoisePhrasesInsideRealTextStay() {
         XCTAssertEqual(clean(["Danke, thank you."]), "Danke, thank you.")
         XCTAssertEqual(clean(["Hallo Martin.", "Thank you."]), "Hallo Martin. Thank you.")
