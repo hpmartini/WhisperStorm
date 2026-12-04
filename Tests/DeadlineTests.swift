@@ -24,9 +24,33 @@ final class DeadlineTests: XCTestCase {
         XCTAssertEqual(result, "on main")
     }
 
-    func testLiveFinalPassDeadlineGrowsWithTheRecording() {
-        XCTAssertEqual(finalPassDeadline(recordingDuration: 5), 20.5, accuracy: 0.01)
-        XCTAssertEqual(finalPassDeadline(recordingDuration: 300), 50, accuracy: 0.01)
+    // Review 3 minor 2: a result that arrives after the deadline was dropped, so the dictation was lost.
+    func testALateResultIsHandedToOnLateExactlyOnce() async {
+        let late = expectation(description: "late result delivered")
+        let lock = NSLock()
+        var received: [String] = []
+        let result: String? = await withDeadline(seconds: 0.2, onLate: { value in
+            lock.withLock { received.append(value) }
+            late.fulfill()
+        }) {
+            try? await Task.sleep(for: .seconds(0.5))
+            return "late text"
+        }
+        XCTAssertNil(result)
+        await fulfillment(of: [late], timeout: 3)
+        XCTAssertEqual(lock.withLock { received }, ["late text"])
+    }
+
+    func testOnLateIsNotCalledWhenTheResultIsInTime() async {
+        let result: String? = await withDeadline(seconds: 5, onLate: { _ in XCTFail("in time") }) { "in time" }
+        XCTAssertEqual(result, "in time")
+        try? await Task.sleep(for: .seconds(0.1))
+    }
+
+    func testFinalPassDeadlineLeavesRoomForSlowPasses() {
+        // A pass takes a few percent of the audio; the deadline only ends a stalled one.
+        XCTAssertEqual(finalPassDeadline(recordingDuration: 5), 62.5, accuracy: 0.01)
+        XCTAssertEqual(finalPassDeadline(recordingDuration: 90), 105, accuracy: 0.01)
     }
 }
 
@@ -55,5 +79,32 @@ final class VocabularyFileTests: XCTestCase {
         let vocabulary = Vocabulary.load(from: url)
         XCTAssertEqual(vocabulary.terms, ["Orkumo", "Bar"])
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "Orkumo\nFoo → Bar\n", "never overwritten")
+    }
+}
+
+final class TranscriptDeliveryTests: XCTestCase {
+    func testALateHotkeyResultGoesToTheClipboardNeverIntoTheForegroundApp() {
+        XCTAssertEqual(lateTranscriptAction(text: "Hallo Welt", delivery: .hotkey, newerDictationStarted: false), .copyToClipboard("Hallo Welt"))
+    }
+
+    // The socket client has given up by then; it must not get a Cmd+V into whatever app is in front, nor a clipboard write.
+    func testALateSocketResultIsOnlyRemembered() {
+        XCTAssertEqual(lateTranscriptAction(text: "Hallo Welt", delivery: .socket, newerDictationStarted: false), .rememberOnly("Hallo Welt"))
+    }
+
+    // Review 4 minor 1: the clipboard and lastTranscript of a newer dictation must survive a stale result.
+    func testALateResultNeverOverwritesANewerDictation() {
+        XCTAssertEqual(lateTranscriptAction(text: "alt", delivery: .hotkey, newerDictationStarted: true), .notifyOnly("alt"))
+        XCTAssertEqual(lateTranscriptAction(text: "alt", delivery: .socket, newerDictationStarted: true), .discard)
+    }
+
+    func testNothingLateIsDiscarded() {
+        XCTAssertEqual(lateTranscriptAction(text: nil, delivery: .hotkey, newerDictationStarted: false), .discard)
+        XCTAssertEqual(lateTranscriptAction(text: "  \n", delivery: .hotkey, newerDictationStarted: false), .discard)
+    }
+
+    func testOnlyHotkeyDictationsPasteTheFinalText() {
+        XCTAssertTrue(pastesFinalText(delivery: .hotkey))
+        XCTAssertFalse(pastesFinalText(delivery: .socket))
     }
 }

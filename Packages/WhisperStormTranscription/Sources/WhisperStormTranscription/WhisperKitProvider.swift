@@ -76,12 +76,12 @@ public actor WhisperKitProvider: TranscriptionProvider {
         return unchunked
     }
 
-    private func run(
+    private func decode(
         _ pipe: WhisperKit,
         request: TranscriptionRequest,
         chunking: ChunkingStrategy?,
         label: String
-    ) async throws -> String {
+    ) async throws -> [TranscriptionResult] {
         // A leading space makes the prompt tokenize like running text; special tokens never belong in a prompt.
         let promptTokens = request.prompt.flatMap { prompt in
             pipe.tokenizer.map { tokenizer in
@@ -105,31 +105,91 @@ public actor WhisperKitProvider: TranscriptionProvider {
             diagnostics?("  WHISPER \(label) threw: \(error.localizedDescription)")
             throw TranscriptionError.modelLoadFailed(error.localizedDescription)
         }
+        return results
+    }
 
+    /// One WhisperKit pass, unfiltered: the language and `text` of every window result. For scripts/dictation-bench,
+    /// which re-applies earlier builds' final-text steps on top; the app never calls it.
+    public func rawResults(_ request: TranscriptionRequest, vad: Bool) async throws -> [(language: String, text: String)] {
+        let pipe = try await loadPipelineIfNeeded()
+        return try await decode(pipe, request: request, chunking: vad ? .vad : nil, label: vad ? "raw-vad" : "raw-no-vad")
+            .map { ($0.language, $0.text) }
+    }
+
+    private func run(
+        _ pipe: WhisperKit,
+        request: TranscriptionRequest,
+        chunking: ChunkingStrategy?,
+        label: String
+    ) async throws -> String {
+        let results = try await decode(pipe, request: request, chunking: chunking, label: label)
         // Noise makes auto-detection pick languages nobody dictates in (Japanese "thanks for watching"),
         // so with auto language only German and English results count.
         let accepted = results.filter { request.languageCode != nil || ["de", "en"].contains($0.language) }
         if accepted.count != results.count {
             diagnostics?("  WHISPER \(label): dropped \(results.count - accepted.count) segment(s) of language \(results.map(\.language))")
         }
-        let text = accepted
-            .map(\.text)
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = Self.cleanedText(segments: accepted.flatMap { $0.segments.map(\.text) }, prompt: request.prompt)
         diagnostics?("  WHISPER \(label): segments=\(results.count) chars=\(text.count)")
-        return Self.isNoiseHallucination(text) ? "" : text
+        return text
     }
 
-    /// Whisper's stock output for noise: sound annotations ("*clap*", "[Music]"), bare punctuation,
-    /// and its subtitle-credit phrases. Dictating exactly these is rarer than hearing them in an air conditioner.
-    nonisolated private static func isNoiseHallucination(_ text: String) -> Bool {
-        let stripped = text.replacingOccurrences(of: #"[\*\[\(][^\]\)\*]*[\*\]\)]"#, with: "", options: .regularExpression)
-        let letters = stripped.filter { $0.isLetter || $0.isNumber }
-        if letters.isEmpty { return true }
-        let phrase = letters.lowercased()
-        return ["you", "thankyou", "thanksforwatching", "thankyouforwatching", "vielendankfürszuschauen", "untertitelderamaraorg"].contains(phrase)
+    /// Joins Whisper's segments, dropping what it invents:
+    /// - Echoes of a prompt. Bench-only: the app sets no prompt (`TranscriptionRequest.prompt` is nil), so this path runs
+    ///   only for scripts/dictation-bench modes that replay the #11/#12 vocabulary prompt. With a prompt such as
+    ///   "Glossar: DATEV, ADDISON." a silent stretch came back as "Glossar: Thank you." or "Glossar: DATEV." (Hape's
+    ///   dictations, 2026-11-30). A segment loses a leading prompt label ("Glossar:") and is dropped when only prompt
+    ///   words remain after a label or as a list of three or more (a single dictated term such as "DATEV." stays).
+    ///   "Glossar: Thank you." thus becomes "Thank you."; the stock-phrase rule below then catches it only when it is
+    ///   the whole result.
+    /// - Segments without a letter or digit, or only sound annotations ("[Music]", "*clap*").
+    /// - A whole result that is nothing but one of Whisper's stock noise phrases ("Thank you.", "you"), as since
+    ///   c246717. Not per segment: measured 2026-11-30, WhisperKit reports these with no_speech 0.00 and
+    ///   avg_logprob ≈ −0.15 on pure noise, so its confidence cannot tell them from speech. Known gap: a dictation
+    ///   that is only a spoken "Thank you." is dropped too; replace with a per-segment audio-energy gate.
+    public static func cleanedText(segments: [String], prompt: String?) -> String {
+        let label = prompt.flatMap { prompt -> String? in
+            guard let colon = prompt.firstIndex(of: ":") else { return nil }
+            return String(prompt[...colon])
+        }
+        let promptWords = Set(words(prompt ?? ""))
+        let kept = segments.compactMap { raw -> String? in
+            var text = raw.replacingOccurrences(of: #"<\|[^|]*\|>"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            var hadLabel = false
+            if let label, text.lowercased().hasPrefix(label.lowercased()) {
+                text = String(text.dropFirst(label.count)).trimmingCharacters(in: .whitespaces)
+                hadLabel = true
+            }
+            let textWords = words(text)
+            let onlyPromptWords = !promptWords.isEmpty && !textWords.isEmpty && textWords.allSatisfy(promptWords.contains)
+            if onlyPromptWords, hadLabel || textWords.count >= 3 { return nil }
+            return isAnnotationOnly(text) ? nil : text
+        }
+        let text = kept.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return isNoisePhrase(text) ? "" : text
     }
 
+    private static func words(_ text: String) -> [String] {
+        text.lowercased().split { !($0.isLetter || $0.isNumber) }.map(String.init)
+    }
+
+    /// Nothing but punctuation or sound annotations ("*clap*", "[Music]"): never dictated text. Round brackets do not
+    /// count: "(siehe Anhang)" is dictated.
+    static func isAnnotationOnly(_ text: String) -> Bool {
+        let stripped = text.replacingOccurrences(of: #"\[[^\]]*\]|\*[^*]*\*"#, with: "", options: .regularExpression)
+        return !stripped.contains { $0.isLetter || $0.isNumber }
+    }
+
+    /// Whisper's subtitle-credit phrases, which it produces for room noise.
+    static func isNoisePhrase(_ text: String) -> Bool {
+        let phrase = text.filter { $0.isLetter || $0.isNumber }.lowercased()
+        return ["you", "thank", "thankyou", "thanksforwatching", "thankyouforwatching", "vielendankfürszuschauen", "untertitelderamaraorg"]
+            .contains(phrase)
+    }
+}
+
+extension WhisperKitProvider {
     /// Peak and RMS of the buffer actually handed to the model, in dBFS.
     nonisolated private static func levelDescription(_ samples: [Float]) -> String {
         guard !samples.isEmpty else { return "empty" }

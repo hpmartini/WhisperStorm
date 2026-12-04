@@ -52,8 +52,8 @@ struct GeneralSettingsView: View {
                     }
                 }
                 Text(settings.dictationMode == .live
-                     ? "Words appear in the text field while you speak; Whisper then corrects the last section. The clipboard always holds the full text."
-                     : "The transcript is pasted once the recording stops.")
+                     ? "Words appear in the overlay while you speak. The text field gets the finished transcript once, when you stop."
+                     : "The finished transcript is pasted when you stop.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

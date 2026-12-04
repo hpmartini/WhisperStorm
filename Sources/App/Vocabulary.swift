@@ -5,24 +5,26 @@ import Foundation
 /// every transcription, so changes need no restart.
 ///
 /// One entry per line:
-/// - `Term`: spelled as it should appear; goes into Whisper's prompt.
+/// - `Term`: spelled as it should appear; acronym and CamelCase terms get
+///   their spelling after each run ("Addison" → "ADDISON").
 /// - `wrong → right` (or `->`): after the run, `wrong` (whole word, any case)
-///   becomes `right`; `right` also goes into the prompt.
+///   becomes `right`.
 /// - `# …` comments and blank lines are ignored.
+///
+/// The terms are not sent to Whisper as a prompt (2026-11-30): in pauses the
+/// prompt came back as text ("Glossar: Thank you.") and cost a dictation its
+/// first word; see TASK.md and scripts/dictation-bench.
 struct Vocabulary: Equatable {
     struct Replacement: Equatable {
         let wrong: String
         let right: String
     }
 
-    /// Whisper's prompt holds at most 224 tokens; a short glossary keeps the
-    /// audio in charge (long prompts make Whisper repeat the prompt).
-    static let maxPromptCharacters = 400
-
     static let defaultText = """
     # WhisperStorm vocabulary: one term per line, or "wrong → right" for a fixed replacement.
-    # Terms go into Whisper's prompt; replacements run after each transcription. Saved changes apply to the next dictation.
+    # Terms get their spelling and replacements run after each transcription. Saved changes apply to the next dictation.
     DATEV
+    DATIF → DATEV
     ADDISON
     Belegfreigabe
     Mandant
@@ -73,17 +75,6 @@ struct Vocabulary: Equatable {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? defaultText.write(to: url, atomically: true, encoding: .utf8)
         return Vocabulary(text: defaultText)
-    }
-
-    /// "Glossar: A, B, C." — earlier lines first, cut at whole terms.
-    var prompt: String? {
-        var listed: [String] = []
-        for term in terms {
-            let candidate = "Glossar: " + (listed + [term]).joined(separator: ", ") + "."
-            guard candidate.count <= Self.maxPromptCharacters else { break }
-            listed.append(term)
-        }
-        return listed.isEmpty ? nil : "Glossar: " + listed.joined(separator: ", ") + "."
     }
 
     /// Replacements first, then the spelling of acronym and CamelCase terms

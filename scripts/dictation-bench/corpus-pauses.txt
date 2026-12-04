@@ -1,0 +1,11 @@
+# Dictations with thinking pauses: "id|voice|pause seconds|sentence||sentence||…". make-corpus.sh joins the
+# sentences with room noise (≈ −54 dBFS) of that length — the pauses Hape makes while dictating. Whisper must
+# not fill them with its prompt or with stock phrases ("Thank you").
+p01|Anna (Premium)|3|Wir brauchen nicht nur eine Landingpage.||Eine Mockup-Szene für das Video wäre auch gut.||Zum Beispiel mit dem Dashboard im Hintergrund.
+p02|Flo (Deutsch (Deutschland))|5|Kurze Rückmeldung zum Build.||Die Tests laufen jetzt durch.||Bitte noch die Doku nachziehen.
+p03|Petra (Premium)|4|Ich überlege gerade.||Wir sollten die Belegfreigabe in ADDISON zuerst testen.||Und danach DATEV anbinden.
+p04|Eddy (Deutsch (Deutschland))|6|Okay.||Dann machen wir das so.||Schick mir bitte den Entwurf bis morgen.
+p05|Anna (Premium)|3|Hier sind die Done-Kriterien.||Erstens, alle Tests sind grün.||Zweitens, der Mandant hat die Auswertung bekommen.||Drittens, die Umsatzsteuervoranmeldung ist übermittelt.
+p06|Flo (Deutsch (Deutschland))|8|Moment, ich muss kurz nachdenken.||Ja, genau, wir nehmen die zweite Variante.
+p07|Petra (Premium)|4|Claude soll den Bericht für MAGOS schreiben.||Codex macht das Review.||Und im Orkumo-Fenster sehe ich dann den Stand.
+p08|Eddy (Deutsch (Deutschland))|5|Das hier ist ein längeres Diktat mit Pausen.||Ich spreche einen Satz und denke dann nach.||So wie ich es im Alltag auch mache.||Am Ende muss trotzdem alles vollständig im Feld stehen.

@@ -23,16 +23,17 @@ targets:
       - Tests
       - path: Sources
         includes:
+          - App/AppSettings.swift
           - App/FileTranscription.swift
           - App/AppState.swift
-          - App/RecordingKeyTap.swift
+          - App/EscapeKeyTap.swift
+          - App/LegacyDictationMode.swift
           - App/Vocabulary.swift
-          - Insertion/FieldSync.swift
-          - Insertion/ClipboardMirror.swift
           - Audio/AudioCaptureEngine.swift
           - Audio/AudioDeviceManager.swift
           - Audio/OutputDucker.swift
           - Support/Deadline.swift
+          - Support/TranscriptDelivery.swift
           - Support/FileLog.swift
           - Support/Log.swift
     dependencies:

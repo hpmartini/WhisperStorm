@@ -60,37 +60,30 @@ Errors (server unreachable, model not loaded, …) are never silent: they appear
 
 - Configurable global shortcut (default ⌥ Space), working in every app.
 - Two modes: **Toggle** (press to start, press again to stop and transcribe — default) and **Push-to-talk** (hold to record, release to transcribe; optional "tap to toggle" for taps shorter than 0.3 s).
-- Esc while recording cancels. The Esc press (and its key-up) is swallowed by an active `CGEventTap` and never reaches the frontmost app; outside a recording the tap is disabled. Needs Accessibility; without it the overlay says so.
-  - Classic mode: nothing is inserted, the clipboard is untouched.
-  - Live mode: the typed text is removed with Backspace while the field is still ours (see 2a); the clipboard gets its pre-recording content back.
+- Esc while recording cancels: nothing is inserted, the clipboard is untouched. The Esc press (and its key-up) is swallowed by an active `CGEventTap` and never reaches the frontmost app; outside a recording the tap is disabled. Needs Accessibility; without it the overlay says so.
 
 ### 2. Result insertion (text field and clipboard)
 
-Two modes, chosen in Settings > General > Dictation. **Live** is the default on macOS 26; older systems and socket clients (pickyNotes) always use **When recording stops**.
+Every hotkey recording ends the same way: one Whisper pass over the whole recording, vocabulary rules applied (2c), then the text is (a) written to the clipboard — and stays there, the previous contents are not restored — and (b) pasted into the focused app once by posting Cmd+V as a `CGEvent`. Field and clipboard therefore hold the identical text.
 
-#### 2a. Live (type while speaking)
-
-- Apple's on-device `SpeechTranscriber` recognizes while recording. Confirmed words are typed into the field of the window that was in front at the hotkey, as Unicode key events (never Return). Provisional words appear only in the overlay status line.
-- During the recording (preview): Whisper transcribes the audio in chunks cut at pauses (≥ 3 s, pause 0.6 s, at most 30 s; `SpeechChunker`). Its text replaces the live words whose middle lies inside the chunk or in the gap since the previous chunk (`LiveText`). The field is corrected with Backspace back to the first differing character plus retyping (`FieldSync`); at most 600 characters, i.e. the last section.
-- At the stop (final): one Whisper pass over the whole recording — the same call as the classic mode, so the final text has classic quality. It replaces the preview in the field (may rewrite everything typed, up to 3000 characters) and is the clipboard's final entry. If it yields nothing, the live text stays.
-- The field is changed only while it is still ours. It locks for the rest of the recording when: the user types or clicks after live typing started (seen by the key tap; our own events are tagged; pointer moves, scrolling, modifiers and the dictation shortcuts never count; input before the first typed character is fine, e.g. a click to place the cursor), another app or window comes to the front, Secure Keyboard Entry turns on, a correction would reach further back, or a native text view shows other text before the cursor than we typed (autocorrect).
-- At the end: field in sync → done. Locked before anything was typed → the final text is pasted like the classic mode. Locked after typing → field stays as is, the full transcript is on the clipboard, the overlay shows "Rest in clipboard — press ⌘V" for 3 s and a notification says why.
-- The clipboard follows the confirmed transcript. Intermediate states carry `org.nspasteboard.TransientType`, so clipboard history apps skip them; only the final transcript is a normal entry.
-- If live typing cannot post events at all, the final text is pasted with Cmd+V.
-- From the stop until the final pass is typed, the overlay shows a spinner with "Correcting…" and the menu-bar icon stays in its processing state. Then for 1.2 s "✓ Corrected" (the pass changed the preview) or "✓ No changes"; for 3 s a warning when the pass failed ("Correction failed — live text kept") or the field was locked ("Rest in clipboard — press ⌘V"). The overlay never takes focus.
-- File log: `LIVE …` lines, including `lag word→field` (p50/p90/max) per recording.
-
-#### 2b. When recording stops (classic)
-
-- After transcription the text is (a) written to the clipboard — and stays there, the previous contents are not restored — and (b) pasted into the focused app by setting `NSPasteboard` and posting Cmd+V as a `CGEvent`.
 - Requires the Accessibility permission. The overlay must never steal focus from the target app.
 - Edge case: no focused text field or paste fails → the text is still on the clipboard and a "Copied to clipboard" notification is shown.
+- While the model loads the overlay shows "Loading model…" (at most 15 min). Once it is loaded the pass has a deadline of 60 s plus half the recording, which only ends a stalled pass. If either is missed, nothing is pasted, the unchecked live preview (if any) is copied to the clipboard and the error "Whisper timed out — unchecked live preview copied, nothing pasted." is shown — never a silent fallback.
+- A Whisper result that arrives after its deadline is not lost: it replaces the clipboard (still no Cmd+V) and `lastTranscript`, and a notification says so — unless a newer dictation has started since, then the clipboard stays and only the notification appears. A socket dictation's late result is only kept as the last transcript.
+- File log per recording: `STOP …`, `TRANSCRIBED chars=… seconds=… (live preview chars=…)` or `TRANSCRIPTION TIMED OUT` (a result after that adds `LATE transcription result …`), then `INSERT …`.
+
+#### 2a. Live preview
+
+- Settings > General > *Dictation* or menu bar → *Dictation*: **Live preview in overlay** (default on macOS 26) or **No preview**. Socket clients (pickyNotes) never get a preview.
+- With the preview, Apple's on-device `SpeechTranscriber` recognizes while recording and its words appear in the overlay status line only. It never types into the target field and never touches the clipboard. Its words are not the result: the Whisper pass is.
+- Why: from 2026-11-24 to 11-30 the preview was typed into the field and corrected in place. In Electron apps and terminals that left cut-off and garbled text and a field that differed from the clipboard (see TASK.md, 2026-11-30).
+- The capture starts before anything else after the hotkey; the preview attaches afterwards, so it may miss the first fraction of a second. The Whisper pass always gets the whole recording. Without a prepared recognizer (first recording after launch) there is no preview.
 
 #### 2c. Vocabulary
 
 - `~/Library/Application Support/WhisperStorm/vocabulary.txt`, edited in menu bar → *Vocabulary…* (list, + / −, import from a text file, open as text file) or any text editor. Read fresh for every transcription: no restart.
 - One entry per line: `Term`, or `wrong → right` (`->` works too); `#` comments. Default list: DATEV, ADDISON, Belegfreigabe, Mandant, Umsatzsteuervoranmeldung, Done-Kriterien (`Dann-Kriterien → Done-Kriterien`), Orkumo, MAGOS, TapeStorm, WhisperStorm, Codex, Claude.
-- Terms become Whisper's prompt ("Glossar: …", at most 400 characters, earlier lines first) for every Whisper call: classic, live chunks, live final, socket file transcription. After each run, `wrong → right` rules replace whole words (any case), and acronym/CamelCase terms get their spelling ("Addison" → "ADDISON"); ordinary-word terms keep Whisper's case.
+- After each run, `wrong → right` rules replace whole words (any case), and acronym/CamelCase terms get their spelling ("Addison" → "ADDISON"); ordinary-word terms keep Whisper's case. The terms are not sent to Whisper as a prompt: measured 2026-11-30, the prompt came back as text in pauses ("Glossar: Thank you.") and cost a pause dictation its first word (`scripts/dictation-bench`).
 
 ### 3. Listening overlay
 
@@ -124,7 +117,7 @@ Two modes, chosen in Settings > General > Dictation. **Live** is the default on 
 
 ## Known limitations (by design in v1)
 
-- Live mode needs macOS 26 (`SpeechTranscriber`). In terminals and Electron apps the cursor check relies on watching the user's input only (they expose no text to Accessibility).
+- The live preview needs macOS 26 (`SpeechTranscriber`).
 - No punctuation or LLM post-processing.
 - Secure input fields (password fields, terminals with Secure Keyboard Entry) block synthetic keystrokes; the transcript stays on the clipboard.
 - Launch at Login may fail for builds run from the build folder (`SMAppService` prefers `/Applications`).
