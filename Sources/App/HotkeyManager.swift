@@ -14,13 +14,10 @@ extension KeyboardShortcuts.Name {
     /// The key now holds the live / atEnd setting, so only legacy values go.
     @MainActor
     static func migrateLegacyDictationMode(defaults: UserDefaults = .standard) {
-        let key = "dictationMode"
-        guard let mode = defaults.string(forKey: key), LegacyDictationMode.isLegacy(mode) else { return }
-        if mode == "pushToTalk" {
+        LegacyDictationMode.migrate(defaults: defaults) {
             KeyboardShortcuts.setShortcut(KeyboardShortcuts.getShortcut(for: .toggleDictation), for: .pushToTalk)
             KeyboardShortcuts.setShortcut(nil, for: .toggleDictation)
         }
-        defaults.removeObject(forKey: key)
     }
 
     /// Both shortcuts on one key would fire toggle and push-to-talk at once.

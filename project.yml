@@ -23,6 +23,7 @@ targets:
       - Tests
       - path: Sources
         includes:
+          - App/AppSettings.swift
           - App/FileTranscription.swift
           - App/AppState.swift
           - App/EscapeKeyTap.swift
